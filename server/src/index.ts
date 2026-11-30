@@ -423,9 +423,15 @@ app.post(
   h((req) => accounts.check(req.params.id)),
 );
 app.post(
-  '/api/accounts/:id/device-login',
+  '/api/accounts/:id/login',
   h((req) => {
-    accounts.startDeviceLogin(req.params.id);
+    accounts.startLogin(req.params.id);
+  }),
+);
+app.post(
+  '/api/accounts/:id/login-code',
+  h((req) => {
+    accounts.submitLoginCode(req.params.id, String(req.body?.code ?? ''));
   }),
 );
 app.post(

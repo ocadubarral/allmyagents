@@ -199,7 +199,7 @@ export class Accounts {
       const r = await run(config.claudeBin, ['auth', 'status', '--json'], { env, timeoutMs: 20_000 });
       try {
         const j = JSON.parse(r.stdout) as Record<string, unknown>;
-        const parts = [j.authMethod, j.email ?? j.emailAddress, j.subscriptionType].filter(Boolean);
+        const parts = [j.authMethod, j.email ?? j.emailAddress, j.subscriptionType].filter((x) => x && x !== 'none');
         return { loggedIn: !!j.loggedIn, detail: parts.join(' · ') || undefined, checkedAt: now };
       } catch {
         return { loggedIn: false, detail: cleanOutput(r.stderr || r.stdout) || 'CLI não encontrado', checkedAt: now };
@@ -213,16 +213,28 @@ export class Accounts {
     };
   }
 
-  /** Login por código de dispositivo (Codex): a saída aparece ao vivo na interface. */
-  startDeviceLogin(id: string) {
+  /**
+   * Login com a conta (assinatura), conduzido pela interface; a saída aparece ao vivo.
+   * - Claude: `claude auth login` mostra um link; quem não está na máquina do servidor
+   *   cola de volta o código exibido pelo site (ver submitLoginCode).
+   * - Codex: `codex login --device-auth` mostra um link e um código para digitar no site.
+   */
+  startLogin(id: string) {
     const a = this.store.account(id);
     if (!a) throw new HttpError(404, 'Conta não encontrada.');
-    if (a.agent !== 'codex' || a.method === 'system') throw new HttpError(400, 'Login por dispositivo é só para contas Codex isoladas.');
+    if (a.method === 'system' || a.method === 'api_key' || a.method === 'token') {
+      throw new HttpError(400, 'Esta conta não usa login pela interface.');
+    }
     this.cancelLogin(id);
-    const child = spawnCli(config.codexBin, ['login', '--device-auth'], {
-      env: this.envFor(a, 'codex'),
-      stdio: ['ignore', 'pipe', 'pipe'],
+    const [bin, args] =
+      a.agent === 'claude'
+        ? [config.claudeBin, ['auth', 'login', '--claudeai']]
+        : [config.codexBin, ['login', '--device-auth']];
+    const child = spawnCli(bin, args, {
+      env: this.envFor(a, a.agent),
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
+    child.stdin!.on('error', () => {});
     this.logins.set(id, child);
     const onData = (d: Buffer) => {
       for (const line of stripAnsi(d.toString()).split(/\r?\n/)) {
@@ -241,10 +253,18 @@ export class Accounts {
       this.bus.emit({ type: 'login.done', accountId: id, ok });
     };
     child.on('error', (e) => {
-      this.bus.emit({ type: 'login.output', accountId: id, line: `Erro ao iniciar o Codex: ${e.message}` });
+      this.bus.emit({ type: 'login.output', accountId: id, line: `Erro ao iniciar o ${bin}: ${e.message}` });
       void finish(false);
     });
     child.on('close', (code) => void finish(code === 0));
+  }
+
+  /** Envia ao `claude auth login` o código que o site mostrou depois do login. */
+  submitLoginCode(id: string, code: string) {
+    const child = this.logins.get(id);
+    if (!child || child.exitCode !== null) throw new HttpError(400, 'Nenhum login em andamento. Clique em “Fazer login” de novo.');
+    if (!code.trim()) throw new HttpError(400, 'Cole o código.');
+    child.stdin!.write(code.trim() + '\n');
   }
 
   cancelLogin(id: string) {

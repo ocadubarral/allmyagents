@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // CLI falso do Claude Code para testes: imita a saída stream-json real.
+import fs from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 const args = process.argv.slice(2);
@@ -13,16 +15,37 @@ if (args[0] === '--version') {
   console.log('9.9.9 (Claude Code)');
   process.exit(0);
 }
+const credFile = process.env.CLAUDE_CONFIG_DIR ? path.join(process.env.CLAUDE_CONFIG_DIR, '.credentials.json') : null;
+
 if (args[0] === 'auth' && args[1] === 'status') {
   const env = process.env;
-  const loggedIn = !!(env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.FAKE_LOGGED_IN);
-  out({ loggedIn, authMethod: env.CLAUDE_CODE_OAUTH_TOKEN ? 'oauth_token' : env.ANTHROPIC_API_KEY ? 'api_key' : 'none' });
+  const subscription = !!credFile && fs.existsSync(credFile);
+  const loggedIn = !!(env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.FAKE_LOGGED_IN || subscription);
+  out({
+    loggedIn,
+    authMethod: env.CLAUDE_CODE_OAUTH_TOKEN ? 'oauth_token' : env.ANTHROPIC_API_KEY ? 'api_key' : subscription ? 'claude.ai' : 'none',
+  });
   process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  // mesmo texto do CLI real; o código chega pelo stdin
+  process.stdout.write(
+    "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?fake=1\nPaste code here if prompted > ",
+  );
+  process.stdin.once('data', (d) => {
+    if (String(d).trim() === 'CODIGO-OK') {
+      fs.writeFileSync(credFile, '{}');
+      console.log('\nLogin successful.');
+      process.exit(0);
+    }
+    console.log("\nCouldn't log in: That code wasn't accepted.");
+    process.exit(1);
+  });
 }
 
 let prompt = '';
-process.stdin.on('data', (d) => (prompt += d));
-process.stdin.on('end', async () => {
+if (args[0] !== 'auth') process.stdin.on('data', (d) => (prompt += d));
+if (args[0] !== 'auth') process.stdin.on('end', async () => {
   const session = flag('--resume') ?? randomUUID();
   const model = flag('--model') ?? 'claude-default';
   out({ type: 'system', subtype: 'init', session_id: session, model });

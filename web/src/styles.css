@@ -1248,3 +1248,15 @@ textarea:focus {
     max-width: 92%;
   }
 }
+
+.login-steps {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.login-output form {
+  margin-bottom: 8px;
+}
+.login-help summary {
+  cursor: pointer;
+  color: var(--muted);
+}

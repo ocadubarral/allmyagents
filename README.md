@@ -107,23 +107,24 @@ Em **Contas e configurações → Dispositivos conectados** você vê cada naveg
 
 Em **Contas e configurações → Conectar conta**. Cada conta roda **isolada**: tem o próprio diretório de configuração (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) e nenhuma credencial do servidor vaza para ela.
 
+Em nenhum dos agentes você precisa de chave de API: o login com a sua conta (assinatura) é o caminho principal.
+
 ### Claude Code
 
 | Método | Como |
 |---|---|
-| **Token da assinatura (Pro/Max)** (recomendado) | Em qualquer computador com o Claude Code, rode `claude setup-token`, faça login no navegador e cole o token gerado. Repita com outra conta para ter várias assinaturas. |
-| **Chave de API** | Cole uma chave do console.anthropic.com (cobrança por uso). |
-| **Login pelo terminal do servidor** | A plataforma mostra um comando `CLAUDE_CONFIG_DIR=… claude auth login` para rodar no servidor; depois clique em “Verificar”. |
-| **Login da máquina** | Usa o login que o Claude Code já tem no servidor (`~/.claude`). |
+| **Entrar com a conta Claude (Pro/Max)** (recomendado) | Clique em “Fazer login”. A plataforma mostra um link: abra em qualquer dispositivo (até no celular), entre na sua conta e cole na plataforma o código que o site exibir. Se você estiver no próprio computador do servidor, o login pode concluir sozinho. Repita com outra conta para conectar várias assinaturas. |
+| **Login da máquina** | Usa a conta em que o Claude Code já está logado no servidor (`~/.claude`). |
+| **Token da assinatura** | Alternativa: token gerado com `claude setup-token`. Também usa a assinatura. |
+| **Chave de API** | Só se você quiser pagar por uso (console.anthropic.com). |
 
 ### Codex
 
 | Método | Como |
 |---|---|
-| **Conta ChatGPT (código de dispositivo)** | A plataforma mostra um link e um código: abra o link em qualquer dispositivo (inclusive o celular), entre e digite o código. |
-| **Chave de API da OpenAI** | Cole a chave; ela é registrada direto no `CODEX_HOME` da conta. |
-| **Login pelo terminal do servidor** | Comando `CODEX_HOME=… codex login` para rodar no servidor. |
-| **Login da máquina** | Usa o login de `~/.codex`. |
+| **Entrar com a conta ChatGPT** (recomendado) | A plataforma mostra um link e um código: abra o link em qualquer dispositivo, entre e digite o código. |
+| **Login da máquina** | Usa a conta em que o Codex já está logado no servidor (`~/.codex`). |
+| **Chave de API da OpenAI** | Só se você quiser pagar por uso. |
 
 **Trocar de conta no meio da conversa:** entre contas Claude isoladas a sessão continua (elas compartilham a pasta de sessões). Ao trocar de agente, ou para/de o “login da máquina”, uma nova sessão do agente começa, e a conversa avisa isso.
 

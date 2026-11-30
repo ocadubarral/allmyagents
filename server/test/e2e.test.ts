@@ -138,7 +138,7 @@ test('catálogo detecta os CLIs e os modelos do Codex', async () => {
 
 const acc: Record<string, Account> = {};
 
-test('contas: token, terminal isolado (sem vazar credencial), API key e login por dispositivo', async () => {
+test('contas: login da assinatura Claude pela interface, token, API key e login ChatGPT por dispositivo', async () => {
   const token = await call<Account>('/api/accounts', {
     body: { agent: 'claude', method: 'token', name: 'Max pessoal', secret: 'sk-ant-oat-teste' },
   });
@@ -149,8 +149,29 @@ test('contas: token, terminal isolado (sem vazar credencial), API key e login po
 
   const login = await call<Account>('/api/accounts', { body: { agent: 'claude', method: 'login', name: 'Trabalho' } });
   assert.equal(login.data.status?.loggedIn, false, 'o token do servidor vazou para a conta isolada');
-  assert.match(login.data.loginCommand!, /CLAUDE_CONFIG_DIR=.* auth login/);
+  assert.match(login.data.loginCommand!, /CLAUDE_CONFIG_DIR.*auth login/);
   acc.claudeLogin = login.data;
+
+  // login da assinatura Claude pela interface: link + colar o código
+  const loginDone = async (id: string, from: number) =>
+    waitFor(() =>
+      events.slice(from).find((e): e is Extract<ServerEvent, { type: 'login.done' }> => e.type === 'login.done' && e.accountId === id),
+    );
+  let mark = events.length;
+  assert.equal((await call(`/api/accounts/${login.data.id}/login-code`, { body: { code: 'x' } })).status, 400, 'sem login em andamento');
+  await call(`/api/accounts/${login.data.id}/login`, { body: {} });
+  await waitFor(() => events.slice(mark).some((e) => e.type === 'login.output' && /claude\.ai\/oauth\/authorize/.test(e.line)));
+  await call(`/api/accounts/${login.data.id}/login-code`, { body: { code: 'codigo-errado' } });
+  assert.equal((await loginDone(login.data.id, mark)).ok, false);
+
+  mark = events.length;
+  await call(`/api/accounts/${login.data.id}/login`, { body: {} });
+  await waitFor(() => events.slice(mark).some((e) => e.type === 'login.output' && /Paste code/.test(e.line)));
+  await call(`/api/accounts/${login.data.id}/login-code`, { body: { code: 'CODIGO-OK' } });
+  assert.equal((await loginDone(login.data.id, mark)).ok, true);
+  const loggedIn = await call<Account>(`/api/accounts/${login.data.id}/check`, { body: {} });
+  assert.equal(loggedIn.data.status?.loggedIn, true);
+  assert.match(loggedIn.data.status?.detail ?? '', /claude\.ai/);
 
   const bad = await call('/api/accounts', { body: { agent: 'codex', method: 'api_key', secret: 'invalida' } });
   assert.equal(bad.status, 400);
@@ -160,7 +181,7 @@ test('contas: token, terminal isolado (sem vazar credencial), API key e login po
 
   const device = await call<Account>('/api/accounts', { body: { agent: 'codex', method: 'device', name: 'ChatGPT' } });
   assert.equal(device.data.status?.loggedIn, false);
-  await call(`/api/accounts/${device.data.id}/device-login`, { body: {} });
+  await call(`/api/accounts/${device.data.id}/login`, { body: {} });
   const done = await waitFor(() =>
     events.find((e): e is Extract<ServerEvent, { type: 'login.done' }> => e.type === 'login.done' && e.accountId === device.data.id),
   );

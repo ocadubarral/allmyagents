@@ -7,54 +7,53 @@ import type { Account, AccountMethod, AgentKind, DeviceSession } from '../../../
 const METHOD_INFO: Record<AgentKind, { method: AccountMethod; title: string; help: ReactNode; secret?: string }[]> = {
   claude: [
     {
-      method: 'token',
-      title: 'Token da assinatura (Pro/Max)',
+      method: 'login',
+      title: 'Entrar com a conta Claude (Pro/Max) — recomendado',
       help: (
         <>
-          Em qualquer computador com o Claude Code, rode <code>claude setup-token</code>, faça login no navegador e cole aqui o
-          token gerado. Repita com outra conta para conectar várias assinaturas.
+          Mostramos um link: abra em qualquer dispositivo, entre na sua conta e cole aqui o código que aparecer. Repita com outra
+          conta para conectar várias assinaturas.
+        </>
+      ),
+    },
+    {
+      method: 'system',
+      title: 'Login já existente na máquina',
+      help: <>Usa a conta em que o Claude Code já está logado no servidor (~/.claude).</>,
+    },
+    {
+      method: 'token',
+      title: 'Token da assinatura (alternativa)',
+      help: (
+        <>
+          Gerado com <code>claude setup-token</code> em qualquer computador; também usa a assinatura, sem API.
         </>
       ),
       secret: 'Token (sk-ant-oat…)',
     },
     {
       method: 'api_key',
-      title: 'Chave de API (Console Anthropic)',
-      help: <>Cobrança por uso via console.anthropic.com.</>,
+      title: 'Chave de API (cobrança por uso)',
+      help: <>Só se você quiser pagar por uso via console.anthropic.com.</>,
       secret: 'Chave de API (sk-ant-api…)',
-    },
-    {
-      method: 'login',
-      title: 'Login pelo terminal do servidor',
-      help: <>Cria uma configuração isolada; depois você roda um comando no terminal do servidor para fazer login.</>,
-    },
-    {
-      method: 'system',
-      title: 'Login já existente na máquina',
-      help: <>Usa o login que o Claude Code já tem no servidor (~/.claude).</>,
     },
   ],
   codex: [
     {
       method: 'device',
-      title: 'Conta ChatGPT (código de dispositivo)',
+      title: 'Entrar com a conta ChatGPT — recomendado',
       help: <>Mostramos um link e um código: abra o link em qualquer dispositivo, entre na sua conta e digite o código.</>,
-    },
-    {
-      method: 'api_key',
-      title: 'Chave de API da OpenAI',
-      help: <>Cobrança por uso via platform.openai.com.</>,
-      secret: 'Chave de API (sk-…)',
-    },
-    {
-      method: 'login',
-      title: 'Login pelo terminal do servidor',
-      help: <>Cria uma configuração isolada (CODEX_HOME); depois você roda um comando no terminal do servidor.</>,
     },
     {
       method: 'system',
       title: 'Login já existente na máquina',
-      help: <>Usa o login que o Codex já tem no servidor (~/.codex).</>,
+      help: <>Usa a conta em que o Codex já está logado no servidor (~/.codex).</>,
+    },
+    {
+      method: 'api_key',
+      title: 'Chave de API da OpenAI (cobrança por uso)',
+      help: <>Só se você quiser pagar por uso via platform.openai.com.</>,
+      secret: 'Chave de API (sk-…)',
     },
   ],
 };
@@ -62,7 +61,7 @@ const METHOD_INFO: Record<AgentKind, { method: AccountMethod; title: string; hel
 const METHOD_LABEL: Record<AccountMethod, string> = {
   token: 'Token de assinatura',
   api_key: 'Chave de API',
-  login: 'Login pelo terminal',
+  login: 'Conta Claude',
   system: 'Login da máquina',
   device: 'Conta ChatGPT',
 };
@@ -110,7 +109,7 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
 function AddAccount({ onDone }: { onDone: () => void }) {
   const { dispatch } = useAppState();
   const [agent, setAgent] = useState<AgentKind>('claude');
-  const [method, setMethod] = useState<AccountMethod>('token');
+  const [method, setMethod] = useState<AccountMethod>('login');
   const [name, setName] = useState('');
   const [secret, setSecret] = useState('');
   const [error, setError] = useState('');
@@ -128,9 +127,9 @@ function AddAccount({ onDone }: { onDone: () => void }) {
     setBusy(true);
     try {
       const acc = await api<Account>('/api/accounts', { body: { agent, method: info.method, name, secret } });
-      if (acc.agent === 'codex' && acc.method === 'device') {
+      if (acc.method === 'device' || acc.method === 'login') {
         dispatch({ type: 'login.start', accountId: acc.id });
-        await api(`/api/accounts/${acc.id}/device-login`, { body: {} });
+        await api(`/api/accounts/${acc.id}/login`, { body: {} });
       }
       onDone();
     } catch (err) {
@@ -263,11 +262,18 @@ function AccountCard({ account }: { account: Account }) {
     if (!confirm(`Remover a conta "${account.name}"? As conversas que a usam passam para o login da máquina.`)) return;
     void act('remove', () => api(`/api/accounts/${account.id}`, { method: 'DELETE' }));
   };
-  const deviceLogin = () =>
-    act('device', async () => {
+  const startLogin = () =>
+    act('login', async () => {
       dispatch({ type: 'login.start', accountId: account.id });
-      await api(`/api/accounts/${account.id}/device-login`, { body: {} });
+      await api(`/api/accounts/${account.id}/login`, { body: {} });
     });
+  const [code, setCode] = useState('');
+  const sendCode = () =>
+    act('code', async () => {
+      await api(`/api/accounts/${account.id}/login-code`, { body: { code } });
+      setCode('');
+    });
+  const canLogin = account.method === 'login' || account.method === 'device';
 
   const st = account.status;
   return (
@@ -285,41 +291,70 @@ function AccountCard({ account }: { account: Account }) {
         {st ? ` · verificada ${timeAgo(st.checkedAt)}` : ''}
       </div>
 
-      {account.method === 'login' && account.loginCommand && !st?.loggedIn && (
-        <div className="login-help">
-          <div className="small">Rode no terminal do servidor e depois clique em “Verificar”:</div>
-          <CopyField value={account.loginCommand} />
-        </div>
-      )}
-
       {login && (
         <div className="login-output">
+          {login.running && (
+            <ol className="login-steps small">
+              <li>Abra o link abaixo (em qualquer dispositivo) e entre na sua conta.</li>
+              {account.agent === 'claude' ? (
+                <li>Se o site mostrar um código, cole aqui embaixo. Se você estiver no próprio computador do servidor, o login pode concluir sozinho.</li>
+              ) : (
+                <li>Digite no site o código mostrado abaixo.</li>
+              )}
+            </ol>
+          )}
           <pre className="mono small">
-            {login.lines.length ? login.lines.map((l, i) => (
-              <div key={i}>
-                <Linkify text={l} />
-              </div>
-            )) : 'Iniciando…'}
+            {login.lines.length
+              ? login.lines.map((l, i) => (
+                  <div key={i}>
+                    <Linkify text={l} />
+                  </div>
+                ))
+              : 'Iniciando…'}
           </pre>
+          {login.running && account.agent === 'claude' && (
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendCode();
+              }}
+            >
+              <input className="mono small" placeholder="Cole o código aqui" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
+              <button className="btn small primary" disabled={!code.trim() || busy === 'code'}>
+                Enviar código
+              </button>
+            </form>
+          )}
           {login.running ? (
             <div className="row">
-              <span className="spinner" /> <span className="small">Aguardando você concluir o login no navegador…</span>
+              <span className="spinner" /> <span className="small">Aguardando você concluir o login…</span>
               <button className="btn small" onClick={() => api(`/api/accounts/${account.id}/cancel-login`, { body: {} })}>
                 Cancelar
               </button>
             </div>
           ) : (
-            <div className={`small ${login.ok ? 'ok-text' : 'bad-text'}`}>{login.ok ? 'Login concluído.' : 'Login não concluído.'}</div>
+            <div className={`small ${login.ok ? 'ok-text' : 'bad-text'}`}>
+              {login.ok ? 'Login concluído.' : 'Login não concluído. Clique em “Fazer login” para tentar de novo.'}
+            </div>
           )}
         </div>
+      )}
+
+      {account.method === 'login' && account.loginCommand && !st?.loggedIn && !login?.running && (
+        <details className="login-help small">
+          <summary>Prefere fazer o login pelo terminal do servidor?</summary>
+          <div className="pad-t">Rode este comando no servidor e depois clique em “Verificar”:</div>
+          <CopyField value={account.loginCommand} />
+        </details>
       )}
 
       <div className="row wrap">
         <button className="btn small" disabled={!!busy} onClick={() => act('check', () => api(`/api/accounts/${account.id}/check`, { body: {} }))}>
           {busy === 'check' ? 'Verificando…' : 'Verificar'}
         </button>
-        {account.agent === 'codex' && account.method !== 'system' && account.method !== 'api_key' && (
-          <button className="btn small" disabled={!!busy || login?.running} onClick={deviceLogin}>
+        {canLogin && (
+          <button className={`btn small ${st?.loggedIn ? '' : 'primary'}`} disabled={!!busy || login?.running} onClick={startLogin}>
             {st?.loggedIn ? 'Refazer login' : 'Fazer login'}
           </button>
         )}
