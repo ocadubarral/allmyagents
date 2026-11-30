@@ -57,6 +57,8 @@ npm run build
 npm start
 ```
 
+- **Depois da primeira vez, é só dar dois cliques em `iniciar.cmd`** (na pasta `allmyagents`). Ele atualiza as dependências, compila a interface, inicia o servidor e o reinicia sozinho se ele parar. Feche a janela para encerrar. Dica: clique com o botão direito em `iniciar.cmd` → *Mostrar mais opções* → *Enviar para* → *Área de trabalho (criar atalho)*.
+- Não clique dentro da janela do servidor: o Windows pausa o programa no modo "Selecionar" (se acontecer, aperte Esc).
 - Se o PowerShell disser que “a execução de scripts foi desabilitada”, use `npm.cmd` no lugar de `npm` (ex.: `npm.cmd install`).
 - Na primeira vez, o Firewall do Windows pergunta se o Node pode aceitar conexões. Permita em **redes privadas** para acessar pelo celular na mesma rede.
 - Os comandos de login pelo terminal que a plataforma mostra já vêm no formato do PowerShell.
@@ -147,6 +149,7 @@ Em nenhum dos agentes você precisa de chave de API: o login com a sua conta (as
 - Tudo fica em `~/.allmyagents` (ou `ALLMYAGENTS_DATA`): `state.json` (projetos, conversas, contas), `threads/*.jsonl` (histórico), `secrets.json` (tokens e chaves, permissão `600`, nunca enviados ao navegador), `auth.json` (hash scrypt da senha e sessões), `accounts/<id>/` (configuração isolada de cada conta).
 - A sessão de cada dispositivo usa um cookie `HttpOnly` válido por 30 dias; o servidor guarda só o hash dele.
 - Após 5 senhas erradas, o login daquele IP fica bloqueado por 1 minuto.
+- Erros inesperados do servidor ficam registrados em `server.log`, na pasta de dados.
 - Os agentes rodam com as permissões do usuário que iniciou o servidor. Com “Acesso total” eles podem executar qualquer comando nessa máquina.
 
 ## Desenvolvimento

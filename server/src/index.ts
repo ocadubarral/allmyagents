@@ -13,6 +13,21 @@ import { Runner } from './runner.ts';
 import { getCatalogs } from './agents/catalog.ts';
 import type { AccessLevel, AgentKind, Project, Thread, ThreadSettings } from '../../shared/types.ts';
 
+// Um erro inesperado não derruba o servidor: fica registrado em <dados>/server.log.
+const logFile = path.join(config.dataDir, 'server.log');
+function logCrash(kind: string, err: unknown) {
+  const msg = `[${new Date().toISOString()}] ${kind}: ${err instanceof Error ? err.stack : String(err)}\n`;
+  console.error(msg);
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    fs.appendFileSync(logFile, msg);
+  } catch {
+    /* sem log em arquivo */
+  }
+}
+process.on('uncaughtException', (e) => logCrash('uncaughtException', e));
+process.on('unhandledRejection', (e) => logCrash('unhandledRejection', e));
+
 const store = new Store(config.dataDir);
 const auth = new Auth(config.dataDir);
 const bus = new Bus();
@@ -504,6 +519,15 @@ server.on('upgrade', (req, socket, head) => {
       sockets.delete(ws);
     });
   });
+});
+
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EADDRINUSE') {
+    console.error(`\n  A porta ${config.port} já está em uso: o AllMyAgents provavelmente já está rodando em outra janela.`);
+    console.error(`  Abra http://localhost:${config.port} ou feche a outra janela. Para usar outra porta, defina PORT.\n`);
+    process.exit(3); // o iniciar.cmd entende 3 como "não reiniciar"
+  }
+  logCrash('server', e);
 });
 
 server.listen(config.port, config.host, () => {
