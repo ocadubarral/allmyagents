@@ -8,6 +8,7 @@ interface Listing {
   path: string;
   parent: string | null;
   home: string;
+  roots: string[];
   isGit: boolean;
   dirs: { name: string; path: string; isGit: boolean }[];
 }
@@ -35,7 +36,7 @@ export function FolderPicker({ value, onPick }: { value: string; onPick: (path: 
     const name = prompt('Nome da nova pasta:');
     if (!name) return;
     try {
-      const r = await api<{ path: string }>('/api/fs/mkdir', { body: { path: `${listing.path}/${name}` } });
+      const r = await api<{ path: string }>('/api/fs/mkdir', { body: { path: `${listing.path}${/[\\/]$/.test(listing.path) ? '' : '/'}${name}` } });
       await load(r.path);
       onPick(r.path);
     } catch (e) {
@@ -55,6 +56,20 @@ export function FolderPicker({ value, onPick }: { value: string; onPick: (path: 
         <button type="button" className="btn small" onClick={mkdir}>
           + Pasta
         </button>
+        {listing && listing.roots.length > 1 && (
+          <select
+            className="small"
+            value={listing.roots.find((r) => listing.path.toUpperCase().startsWith(r.toUpperCase())) ?? ''}
+            onChange={(e) => load(e.target.value)}
+            aria-label="Unidade"
+          >
+            {listing.roots.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       <div className="picker-path mono small">{listing?.path ?? '…'}</div>
       {error && <div className="form-error">{error}</div>}
@@ -134,7 +149,7 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
             <div className="row">
               <input
                 className="mono"
-                placeholder="/home/voce/projetos/meu-app"
+                placeholder="C:\Users\voce\projetos\meu-app"
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
               />

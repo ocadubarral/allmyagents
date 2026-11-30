@@ -1,4 +1,5 @@
-import { spawn, type SpawnOptions } from 'node:child_process';
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import crossSpawn from 'cross-spawn';
 import type { ServerEvent } from '../../shared/types.ts';
 
 export const isWindows = process.platform === 'win32';
@@ -8,9 +9,28 @@ export function stripAnsi(s: string) {
   return s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 }
 
-export function spawnCli(bin: string, args: string[], opts: SpawnOptions) {
-  // No Windows os CLIs instalados via npm são shims .cmd, que exigem shell.
-  return spawn(bin, args, { ...opts, shell: isWindows, windowsHide: true });
+/**
+ * Inicia um CLI. No Windows os CLIs instalados via npm são arquivos .cmd: o
+ * cross-spawn encontra o executável no PATH/PATHEXT e escapa os argumentos
+ * corretamente para o cmd.exe (aspas em `-c model="…"` sobrevivem).
+ */
+export function spawnCli(bin: string, args: string[], opts: SpawnOptions): ChildProcess {
+  return crossSpawn(bin, args, { ...opts, windowsHide: true });
+}
+
+/**
+ * Encerra o processo e seus filhos. No Windows, matar o .cmd não mata o
+ * processo do agente que ele iniciou, então usamos `taskkill /T`.
+ */
+export function killTree(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (isWindows && child.pid) {
+    nodeSpawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () =>
+      child.kill(),
+    );
+  } else {
+    child.kill(signal);
+  }
 }
 
 export interface RunResult {
@@ -28,14 +48,14 @@ export function run(
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    let child;
+    let child: ChildProcess;
     try {
       child = spawnCli(bin, args, { env: opts.env ?? process.env, cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
       resolve({ code: -1, stdout: '', stderr: String(e) });
       return;
     }
-    const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs ?? 30_000);
+    const timer = setTimeout(() => killTree(child, 'SIGKILL'), opts.timeoutMs ?? 30_000);
     child.stdout!.on('data', (d) => (stdout += d));
     child.stderr!.on('data', (d) => (stderr += d));
     child.on('error', (e) => {

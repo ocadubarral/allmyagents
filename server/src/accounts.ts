@@ -4,7 +4,7 @@ import type { ChildProcess } from 'node:child_process';
 import { config } from './config.ts';
 import { HttpError } from './auth.ts';
 import { newId, type Store } from './store.ts';
-import { run, spawnCli, stripAnsi, type Bus } from './util.ts';
+import { isWindows, killTree, run, spawnCli, stripAnsi, type Bus } from './util.ts';
 import type { Account, AccountMethod, AccountStatus, AgentKind } from '../../shared/types.ts';
 
 const METHODS: Record<AgentKind, AccountMethod[]> = {
@@ -96,11 +96,18 @@ export class Accounts {
     return this.isManaged(a) && this.isManaged(b);
   }
 
+  /** Comando para o terminal do servidor (PowerShell no Windows, shell POSIX no resto). */
   loginCommand(a: Account) {
     const dir = this.store.accountDir(a.id);
-    return a.agent === 'claude'
-      ? `CLAUDE_CONFIG_DIR="${dir}" ${config.claudeBin} auth login`
-      : `CODEX_HOME="${dir}" ${config.codexBin} login`;
+    const [envVar, bin, sub] =
+      a.agent === 'claude'
+        ? ['CLAUDE_CONFIG_DIR', config.claudeBin, 'auth login']
+        : ['CODEX_HOME', config.codexBin, 'login'];
+    if (isWindows) {
+      const restore = `Remove-Item Env:${envVar}`;
+      return `$env:${envVar}='${dir.replace(/'/g, "''")}'; ${bin} ${sub}; ${restore}`;
+    }
+    return `${envVar}="${dir}" ${bin} ${sub}`;
   }
 
   async create(input: { name?: string; agent: AgentKind; method: AccountMethod; secret?: string }) {
@@ -226,7 +233,7 @@ export class Accounts {
     };
     child.stdout!.on('data', onData);
     child.stderr!.on('data', onData);
-    const timer = setTimeout(() => child.kill(), 15 * 60_000);
+    const timer = setTimeout(() => killTree(child), 15 * 60_000);
     const finish = async (ok: boolean) => {
       clearTimeout(timer);
       if (this.logins.get(id) === child) this.logins.delete(id);
@@ -244,7 +251,7 @@ export class Accounts {
     const c = this.logins.get(id);
     if (c) {
       this.logins.delete(id);
-      c.kill();
+      killTree(c);
     }
   }
 }

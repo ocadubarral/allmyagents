@@ -3,7 +3,7 @@ import readline from 'node:readline';
 import type { ChildProcess } from 'node:child_process';
 import { HttpError } from './auth.ts';
 import { newId, type Store } from './store.ts';
-import { spawnCli, type Bus } from './util.ts';
+import { isWindows, killTree, spawnCli, type Bus } from './util.ts';
 import type { Accounts } from './accounts.ts';
 import { claudeCommand, ClaudeParser } from './agents/claude.ts';
 import { codexCommand, CodexParser } from './agents/codex.ts';
@@ -188,9 +188,14 @@ export class Runner {
     const r = this.runs.get(threadId);
     if (!r) return false;
     r.stopped = true;
+    if (isWindows) {
+      // sem sinais no Windows: encerra a árvore de processos de uma vez
+      killTree(r.child);
+      return true;
+    }
     r.child.kill('SIGINT');
-    const t1 = setTimeout(() => r.child.exitCode === null && r.child.kill('SIGTERM'), 3000);
-    const t2 = setTimeout(() => r.child.exitCode === null && r.child.kill('SIGKILL'), 8000);
+    const t1 = setTimeout(() => killTree(r.child, 'SIGTERM'), 3000);
+    const t2 = setTimeout(() => killTree(r.child, 'SIGKILL'), 8000);
     r.child.once('close', () => {
       clearTimeout(t1);
       clearTimeout(t2);

@@ -10,11 +10,13 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "cross-spawn": "^7.1.2",
     "express": "^4.21.2",
     "tsx": "^4.19.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",

@@ -32,9 +32,36 @@ O servidor roda **na máquina onde estão os seus projetos** (seu computador, um
   ```bash
   npm install -g @openai/codex
   ```
-- macOS ou Linux (no Windows, use WSL)
+- Windows, macOS ou Linux
+- Git (no Windows, o [Git for Windows](https://git-scm.com/download/win), que o Claude Code também usa)
 
 ## Instalação
+
+### Windows (PowerShell)
+
+No PowerShell do Windows, rode **um comando por vez** (o `&&` não funciona no PowerShell 5.1):
+
+```powershell
+git clone https://github.com/ocadubarral/allmyagents.git
+```
+```powershell
+cd allmyagents
+```
+```powershell
+npm install
+```
+```powershell
+npm run build
+```
+```powershell
+npm start
+```
+
+- Se o PowerShell disser que “a execução de scripts foi desabilitada”, use `npm.cmd` no lugar de `npm` (ex.: `npm.cmd install`).
+- Na primeira vez, o Firewall do Windows pergunta se o Node pode aceitar conexões. Permita em **redes privadas** para acessar pelo celular na mesma rede.
+- Os comandos de login pelo terminal que a plataforma mostra já vêm no formato do PowerShell.
+
+### macOS / Linux
 
 ```bash
 git clone https://github.com/ocadubarral/allmyagents.git
@@ -46,6 +73,8 @@ cd allmyagents && npm install && npm run build
 npm start
 ```
 
+### Primeiro acesso
+
 Abra `http://localhost:4317`. No primeiro acesso você cria a senha da plataforma. O terminal também mostra os endereços na rede local (ex.: `http://192.168.0.10:4317`) para abrir no celular.
 
 ### Configuração (variáveis de ambiente)
@@ -54,7 +83,7 @@ Abra `http://localhost:4317`. No primeiro acesso você cria a senha da plataform
 |---|---|---|
 | `PORT` | `4317` | Porta do servidor |
 | `HOST` | `0.0.0.0` | Use `127.0.0.1` para aceitar só conexões locais (ex.: atrás de um túnel) |
-| `ALLMYAGENTS_DATA` | `~/.allmyagents` | Onde ficam projetos, conversas, contas e senha |
+| `ALLMYAGENTS_DATA` | `~/.allmyagents` (no Windows, `C:\Users\<você>\.allmyagents`) | Onde ficam projetos, conversas, contas e senha |
 | `CLAUDE_BIN` | `claude` | Caminho do CLI do Claude Code |
 | `CODEX_BIN` | `codex` | Caminho do CLI do Codex |
 

@@ -278,7 +278,19 @@ app.get(
       .slice(0, 500)
       .map((d) => ({ ...d, isGit: fs.existsSync(path.join(d.path, '.git')) }));
     const parent = path.dirname(dir);
-    return { path: dir, parent: parent === dir ? null : parent, home: os.homedir(), dirs, isGit: fs.existsSync(path.join(dir, '.git')) };
+    // no Windows, as unidades (C:\, D:\…) para trocar de disco
+    const roots =
+      process.platform === 'win32'
+        ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `${l}:\\`).filter((r) => fs.existsSync(r))
+        : ['/'];
+    return {
+      path: dir,
+      parent: parent === dir ? null : parent,
+      home: os.homedir(),
+      roots,
+      dirs,
+      isGit: fs.existsSync(path.join(dir, '.git')),
+    };
   }),
 );
 

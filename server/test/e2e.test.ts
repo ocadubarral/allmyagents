@@ -171,7 +171,9 @@ test('contas: token, terminal isolado (sem vazar credencial), API key e login po
 
   const secrets = JSON.parse(fs.readFileSync(path.join(dataDir, 'secrets.json'), 'utf8'));
   assert.equal(secrets[acc.claudeToken.id].token, 'sk-ant-oat-teste');
-  assert.equal(fs.statSync(path.join(dataDir, 'secrets.json')).mode & 0o077, 0, 'secrets.json deve ser privado');
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(dataDir, 'secrets.json')).mode & 0o077, 0, 'secrets.json deve ser privado');
+  }
 });
 
 let project: Project;
