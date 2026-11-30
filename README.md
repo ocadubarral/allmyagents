@@ -105,6 +105,18 @@ Em **Contas e configurações → Dispositivos conectados** você vê cada naveg
 
 > Evite expor a porta 4317 diretamente na internet sem HTTPS: a senha e as conversas trafegariam sem criptografia.
 
+## Importação automática dos seus projetos
+
+A plataforma encontra sozinha os projetos e as conversas que você já tem no **Claude Code** (`~/.claude`) e no **Codex** (`~/.codex`), inclusive os criados no terminal ou na IDE, e verifica de novo a cada 20 segundos:
+
+- cada pasta onde você usou um agente vira um **projeto**, e cada sessão vira uma **conversa**, com o histórico;
+- projetos e conversas novos criados fora da plataforma aparecem sozinhos;
+- enquanto você só usa a conversa fora da plataforma, o histórico dela acompanha;
+- dá para **continuar qualquer conversa importada com qualquer conta conectada**: a plataforma copia a sessão para a pasta daquela conta e o agente retoma com todo o contexto;
+- projetos ou conversas que você remover da plataforma não são importados de novo (dá para desfazer em *Contas e configurações → Importação automática*).
+
+Para desativar, defina `ALLMYAGENTS_IMPORT=0`. Para importar de outras pastas, use `ALLMYAGENTS_CLAUDE_HOME` e `ALLMYAGENTS_CODEX_HOME`.
+
 ## Conectar contas
 
 Em **Contas e configurações → Conectar conta**. Cada conta roda **isolada**: tem o próprio diretório de configuração (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) e nenhuma credencial do servidor vaza para ela.

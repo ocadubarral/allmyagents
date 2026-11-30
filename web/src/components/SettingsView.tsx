@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { api, errMsg } from '../api.ts';
 import { useAppState } from '../state.tsx';
 import { AgentBadge, timeAgo, TopBar } from './ui.tsx';
-import type { Account, AccountMethod, AgentKind, DeviceSession } from '../../../shared/types.ts';
+import type { Account, AccountMethod, AgentKind, DeviceSession, ImportStatus } from '../../../shared/types.ts';
 
 const METHOD_INFO: Record<AgentKind, { method: AccountMethod; title: string; help: ReactNode; secret?: string }[]> = {
   claude: [
@@ -98,6 +98,7 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
           </div>
         </section>
 
+        <ImportSection />
         <AgentsSection />
         <DevicesSection />
         <SecuritySection />
@@ -368,6 +369,72 @@ function AccountCard({ account }: { account: Account }) {
         </button>
       </div>
     </div>
+  );
+}
+
+function ImportSection() {
+  const [st, setSt] = useState<ImportStatus | null>(null);
+  const [busy, setBusy] = useState('');
+  const load = useCallback(() => api<ImportStatus>('/api/import/status').then(setSt).catch(() => {}), []);
+  useEffect(() => {
+    void load();
+    const t = setInterval(load, 20_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const run = async (label: string, path: string) => {
+    setBusy(label);
+    try {
+      setSt(await api<ImportStatus>(path, { body: {} }));
+    } catch (e) {
+      alert(errMsg(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!st) return null;
+  const ignored = st.ignoredProjects + st.ignoredSessions;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Importação automática</h3>
+        <button className="btn small" disabled={!!busy || !st.enabled} onClick={() => run('scan', '/api/import/scan')}>
+          {busy === 'scan' ? 'Verificando…' : 'Verificar agora'}
+        </button>
+      </div>
+      {st.enabled ? (
+        <>
+          <p className="muted small">
+            Projetos e conversas que você cria direto no Claude Code ou no Codex (terminal, IDE) aparecem aqui sozinhos, verificados a cada 20
+            segundos. Conversas importadas podem ser continuadas com qualquer conta conectada.
+          </p>
+          <p className="small">
+            {st.threadsImported} conversa(s) importada(s) de {st.sessionsFound} sessão(ões) encontrada(s)
+            {st.lastScanAt ? ` · última verificação ${timeAgo(st.lastScanAt)}` : ''}
+          </p>
+          <ul className="agent-list">
+            {st.sources.map((s) => (
+              <li key={s.path}>
+                <AgentBadge agent={s.agent} />
+                <span className="muted small mono">{s.path}</span>
+                {!s.exists && <span className="muted tiny">(ainda não existe)</span>}
+              </li>
+            ))}
+          </ul>
+          {ignored > 0 && (
+            <p className="small">
+              {st.ignoredProjects} projeto(s) e {st.ignoredSessions} conversa(s) que você removeu não são importados de novo.{' '}
+              <button className="link" disabled={!!busy} onClick={() => run('clear', '/api/import/clear-ignored')}>
+                Importar de novo
+              </button>
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="muted small">Desativada (ALLMYAGENTS_IMPORT=0).</p>
+      )}
+    </section>
   );
 }
 

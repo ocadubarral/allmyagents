@@ -1260,3 +1260,8 @@ textarea:focus {
   cursor: pointer;
   color: var(--muted);
 }
+.more-link {
+  color: var(--accent) !important;
+  font-size: 12.5px;
+  padding: 3px 8px !important;
+}

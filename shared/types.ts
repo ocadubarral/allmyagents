@@ -65,6 +65,12 @@ export interface Thread {
   sessionAccountId: string | null;
   status: ThreadStatus;
   lastError?: string;
+  /** todos os ids de sessão nativa que esta conversa já usou */
+  knownSessionIds?: string[];
+  /** importada de uma sessão criada fora da plataforma (terminal, IDE…) */
+  importedFrom?: AgentKind;
+  /** enquanto true, o histórico acompanha o arquivo de sessão do agente */
+  syncFromFile?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -129,12 +135,24 @@ export type ServerEvent =
   | { type: 'thread.upsert'; thread: Thread }
   | { type: 'thread.delete'; id: string }
   | { type: 'item.upsert'; item: ChatItem }
+  | { type: 'items.replace'; threadId: string; items: ChatItem[] }
   | { type: 'draft'; threadId: string; text: string }
   | { type: 'account.upsert'; account: Account }
   | { type: 'account.delete'; id: string }
   | { type: 'login.output'; accountId: string; line: string }
   | { type: 'login.done'; accountId: string; ok: boolean }
   | { type: 'catalog'; catalogs: AgentCatalog[] };
+
+export interface ImportStatus {
+  enabled: boolean;
+  lastScanAt?: number;
+  scanning: boolean;
+  sessionsFound: number;
+  threadsImported: number;
+  ignoredProjects: number;
+  ignoredSessions: number;
+  sources: { agent: AgentKind; path: string; exists: boolean }[];
+}
 
 export const ACCESS_LABELS: Record<AccessLevel, string> = {
   readonly: 'Somente leitura',

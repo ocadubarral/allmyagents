@@ -1,0 +1,559 @@
+/**
+ * Importação automática das sessões criadas fora da plataforma.
+ *
+ * O Claude Code guarda cada conversa em <CLAUDE_CONFIG_DIR>/projects/<pasta-codificada>/<sessão>.jsonl
+ * e o Codex em <CODEX_HOME>/sessions/AAAA/MM/DD/rollout-…-<sessão>.jsonl. Este módulo varre essas
+ * pastas periodicamente (login da máquina + contas isoladas), cria um projeto para cada pasta de
+ * trabalho e uma conversa para cada sessão, e mantém o histórico atualizado enquanto a conversa
+ * só é usada fora da plataforma.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { newId, readJson, writeJsonAtomic, type Store } from './store.ts';
+import { truncate, type Bus } from './util.ts';
+import { stringifyContent } from './agents/types.ts';
+import type { Account, AgentKind, ChatItem, ImportStatus, Project, Thread } from '../../shared/types.ts';
+
+const SCAN_INTERVAL_MS = 20_000;
+const MAX_ITEMS = 400;
+/** sessão alterada há pouco enquanto a plataforma roda um agente: pode ser dela; espera a próxima varredura */
+const FRESH_MS = 15_000;
+
+interface Source {
+  agent: AgentKind;
+  /** pasta raiz das sessões (projects/ do Claude ou sessions/ do Codex) */
+  root: string;
+  /** conta dona dessas sessões (null = login da máquina) */
+  accountId: string | null;
+}
+
+interface FileMeta {
+  mtimeMs: number;
+  size: number;
+  agent: AgentKind;
+  sessionId: string;
+  cwd: string | null;
+  root: string;
+  accountId: string | null;
+  userMessages: number;
+}
+
+interface ImportState {
+  files: Record<string, FileMeta>;
+  ignoredPaths: string[];
+  ignoredSessions: string[];
+  lastScanAt?: number;
+}
+
+interface Parsed {
+  sessionId: string;
+  cwd: string | null;
+  title: string;
+  items: ChatItem[];
+  userMessages: number;
+  firstTs: number;
+  lastTs: number;
+}
+
+const samePath = (a: string, b: string) =>
+  process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
+
+const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
+
+export class Importer {
+  private file: string;
+  private state: ImportState;
+  private timer?: NodeJS.Timeout;
+  private scanning: Promise<void> | null = null;
+  readonly enabled = process.env.ALLMYAGENTS_IMPORT !== '0';
+  readonly claudeHome = path.resolve(
+    process.env.ALLMYAGENTS_CLAUDE_HOME ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
+  );
+  readonly codexHome = path.resolve(process.env.ALLMYAGENTS_CODEX_HOME ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'));
+
+  constructor(
+    private store: Store,
+    private bus: Bus,
+    /** a plataforma está rodando algum agente agora? */
+    private isBusy: () => boolean,
+  ) {
+    this.file = path.join(store.dataDir, 'imports.json');
+    this.state = readJson<ImportState>(this.file, { files: {}, ignoredPaths: [], ignoredSessions: [] });
+    this.state.files ??= {};
+    this.state.ignoredPaths ??= [];
+    this.state.ignoredSessions ??= [];
+  }
+
+  private save() {
+    writeJsonAtomic(this.file, this.state);
+  }
+
+  start() {
+    if (!this.enabled) return;
+    void this.scan();
+    this.timer = setInterval(() => void this.scan(), SCAN_INTERVAL_MS);
+    this.timer.unref();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+  }
+
+  // ---------- fontes ----------
+
+  private systemAccount(agent: AgentKind) {
+    return this.store.accounts.find((a) => a.agent === agent && a.method === 'system')?.id ?? null;
+  }
+
+  private managed(agent: AgentKind) {
+    return this.store.accounts.filter((a) => a.agent === agent && a.method !== 'system');
+  }
+
+  /** Onde a conta guarda as sessões. */
+  private rootFor(agent: AgentKind, account: Account | undefined) {
+    if (agent === 'claude') {
+      return account && account.method !== 'system'
+        ? this.store.sharedDir('claude-projects')
+        : path.join(this.claudeHome, 'projects');
+    }
+    return account && account.method !== 'system'
+      ? path.join(this.store.accountDir(account.id), 'sessions')
+      : path.join(this.codexHome, 'sessions');
+  }
+
+  sources(): Source[] {
+    const list: Source[] = [
+      { agent: 'claude', root: path.join(this.claudeHome, 'projects'), accountId: this.systemAccount('claude') },
+      { agent: 'codex', root: path.join(this.codexHome, 'sessions'), accountId: this.systemAccount('codex') },
+    ];
+    const claudeManaged = this.managed('claude')[0];
+    if (claudeManaged) list.push({ agent: 'claude', root: this.store.sharedDir('claude-projects'), accountId: claudeManaged.id });
+    for (const a of this.managed('codex')) {
+      list.push({ agent: 'codex', root: path.join(this.store.accountDir(a.id), 'sessions'), accountId: a.id });
+    }
+    return list;
+  }
+
+  private listFiles(src: Source): string[] {
+    const out: string[] = [];
+    const walk = (dir: string, depth: number) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory() || e.isSymbolicLink()) {
+          if (depth > 0) walk(p, depth - 1);
+        } else if (e.name.endsWith('.jsonl')) {
+          if (src.agent === 'claude' && e.name.startsWith('agent-')) continue; // subagentes
+          if (src.agent === 'codex' && !e.name.startsWith('rollout-')) continue;
+          out.push(p);
+        }
+      }
+    };
+    // Claude: projects/<pasta>/<sessão>.jsonl  ·  Codex: sessions/AAAA/MM/DD/rollout-*.jsonl
+    walk(src.root, src.agent === 'claude' ? 1 : 3);
+    return out;
+  }
+
+  // ---------- varredura ----------
+
+  scan(): Promise<void> {
+    if (!this.enabled) return Promise.resolve();
+    this.scanning ??= this.doScan()
+      .catch((e) => console.error('[importer]', e))
+      .finally(() => {
+        this.scanning = null;
+      });
+    return this.scanning;
+  }
+
+  private async doScan() {
+    const seen = new Set<string>();
+    for (const src of this.sources()) {
+      for (const file of this.listFiles(src)) {
+        seen.add(file);
+        let st: fs.Stats;
+        try {
+          st = fs.statSync(file);
+        } catch {
+          continue;
+        }
+        const prev = this.state.files[file];
+        const changed = !prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size;
+        // sessão nova ou alterada agora há pouco enquanto a plataforma roda um agente: pode ser dela
+        if (changed && this.isBusy() && Date.now() - st.mtimeMs < FRESH_MS) continue;
+        if (!changed) {
+          // mesmo sem mudanças, pode faltar a conversa (ex.: foi criada antes de uma conta existir)
+          if (prev.userMessages > 0 && prev.cwd && !this.threadFor(prev.agent, prev.sessionId) && this.wanted(prev.agent, prev.sessionId, prev.cwd)) {
+            this.process(src, file, st);
+          }
+          continue;
+        }
+        this.process(src, file, st);
+        // cede a vez para não travar o servidor em históricos grandes
+        await new Promise((r) => setImmediate(r));
+      }
+    }
+    for (const f of Object.keys(this.state.files)) if (!seen.has(f)) delete this.state.files[f];
+    this.state.lastScanAt = Date.now();
+    this.save();
+  }
+
+  private wanted(agent: AgentKind, sessionId: string, cwd: string) {
+    if (this.state.ignoredSessions.includes(sessionKey(agent, sessionId))) return false;
+    if (this.state.ignoredPaths.some((p) => samePath(p, cwd))) return false;
+    try {
+      return fs.statSync(cwd).isDirectory();
+    } catch {
+      return false; // pasta não existe mais neste computador
+    }
+  }
+
+  private threadFor(agent: AgentKind, sessionId: string) {
+    return this.store.threads.find(
+      (t) => (t.sessionId === sessionId || t.knownSessionIds?.includes(sessionId)) && (t.sessionAgent ?? t.importedFrom) === agent,
+    );
+  }
+
+  private process(src: Source, file: string, st: fs.Stats) {
+    let parsed: Parsed | null;
+    try {
+      parsed = src.agent === 'claude' ? parseClaude(file) : parseCodex(file);
+    } catch (e) {
+      console.error('[importer] falha ao ler', file, e);
+      parsed = null;
+    }
+    this.state.files[file] = {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      agent: src.agent,
+      sessionId: parsed?.sessionId ?? path.basename(file, '.jsonl'),
+      cwd: parsed?.cwd ?? null,
+      root: src.root,
+      accountId: src.accountId,
+      userMessages: parsed?.userMessages ?? 0,
+    };
+    if (!parsed || !parsed.cwd || parsed.userMessages === 0) return;
+
+    const existing = this.threadFor(src.agent, parsed.sessionId);
+    if (existing) {
+      // só acompanha o arquivo enquanto a conversa não foi usada pela plataforma
+      if (existing.syncFromFile && existing.status !== 'running') {
+        const items = withHeader(existing.id, src.agent, parsed);
+        this.store.replaceItems(existing.id, items);
+        const t = this.store.upsertThread({ ...existing, updatedAt: Math.max(existing.updatedAt, parsed.lastTs) });
+        this.bus.emit({ type: 'items.replace', threadId: t.id, items });
+        this.bus.emit({ type: 'thread.upsert', thread: t });
+      }
+      return;
+    }
+    if (!this.wanted(src.agent, parsed.sessionId, parsed.cwd)) return;
+
+    const project = this.projectFor(parsed.cwd, src.agent);
+    const defaultAccount = this.managed(src.agent)[0]?.id ?? src.accountId;
+    const thread: Thread = {
+      id: newId('t_'),
+      projectId: project.id,
+      title: parsed.title,
+      settings: { ...project.defaults, agent: src.agent, accountId: defaultAccount, model: '', effort: '' },
+      sessionId: parsed.sessionId,
+      sessionAgent: src.agent,
+      sessionAccountId: src.accountId,
+      knownSessionIds: [parsed.sessionId],
+      importedFrom: src.agent,
+      syncFromFile: true,
+      status: 'idle',
+      createdAt: parsed.firstTs,
+      updatedAt: parsed.lastTs,
+    };
+    this.store.upsertThread(thread);
+    this.store.replaceItems(thread.id, withHeader(thread.id, src.agent, parsed));
+    this.bus.emit({ type: 'thread.upsert', thread });
+    if (parsed.lastTs > project.updatedAt) {
+      const p = this.store.upsertProject({ ...project, updatedAt: parsed.lastTs });
+      this.bus.emit({ type: 'project.upsert', project: p });
+    }
+  }
+
+  private projectFor(cwd: string, agent: AgentKind): Project {
+    const found = this.store.projects.find((p) => samePath(p.path, cwd));
+    if (found) return found;
+    const now = Date.now();
+    const project: Project = {
+      id: newId('p_'),
+      name: path.basename(path.resolve(cwd)) || cwd,
+      path: path.resolve(cwd),
+      defaults: {
+        agent,
+        accountId: this.managed(agent)[0]?.id ?? this.systemAccount(agent),
+        model: '',
+        effort: '',
+        access: 'full',
+      },
+      createdAt: now,
+      updatedAt: 0,
+    };
+    this.store.upsertProject(project);
+    this.bus.emit({ type: 'project.upsert', project });
+    return project;
+  }
+
+  // ---------- usado pelo resto do servidor ----------
+
+  /** Projeto removido pelo usuário: não importar de novo. */
+  ignoreProject(projectPath: string) {
+    if (!this.state.ignoredPaths.some((p) => samePath(p, projectPath))) this.state.ignoredPaths.push(projectPath);
+    this.save();
+  }
+
+  /** Projeto adicionado à mão: volta a ser importado. */
+  unignoreProject(projectPath: string) {
+    this.state.ignoredPaths = this.state.ignoredPaths.filter((p) => !samePath(p, projectPath));
+    this.save();
+  }
+
+  ignoreThread(t: Thread) {
+    const agent = t.sessionAgent ?? t.importedFrom ?? t.settings.agent;
+    const ids = new Set([...(t.knownSessionIds ?? []), ...(t.sessionId ? [t.sessionId] : [])]);
+    for (const id of ids) {
+      const key = sessionKey(agent, id);
+      if (!this.state.ignoredSessions.includes(key)) this.state.ignoredSessions.push(key);
+    }
+    this.save();
+  }
+
+  clearIgnored() {
+    this.state.ignoredPaths = [];
+    this.state.ignoredSessions = [];
+    this.save();
+    return this.scan();
+  }
+
+  /**
+   * Garante que a sessão possa ser continuada com a conta escolhida: se o arquivo da sessão
+   * está guardado em outra conta, copia-o para a pasta de sessões dessa conta.
+   */
+  async ensureSessionFor(agent: AgentKind, sessionId: string, account: Account | undefined): Promise<boolean> {
+    const find = () =>
+      Object.entries(this.state.files).find(([f, m]) => m.agent === agent && m.sessionId === sessionId && fs.existsSync(f));
+    let entry = find();
+    if (!entry) {
+      await this.scan();
+      entry = find();
+    }
+    if (!entry) return false;
+    const [file, meta] = entry;
+    const targetRoot = this.rootFor(agent, account);
+    if (samePath(meta.root, targetRoot)) return true;
+    const dest = path.join(targetRoot, path.relative(meta.root, file));
+    try {
+      if (!fs.existsSync(dest)) {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(file, dest);
+      }
+      return true;
+    } catch (e) {
+      console.error('[importer] não consegui copiar a sessão', e);
+      return false;
+    }
+  }
+
+  status(): ImportStatus {
+    const sessions = Object.values(this.state.files).filter((m) => m.userMessages > 0);
+    return {
+      enabled: this.enabled,
+      lastScanAt: this.state.lastScanAt,
+      scanning: !!this.scanning,
+      sessionsFound: sessions.length,
+      threadsImported: this.store.threads.filter((t) => t.importedFrom).length,
+      ignoredProjects: this.state.ignoredPaths.length,
+      ignoredSessions: this.state.ignoredSessions.length,
+      sources: this.sources().map((s) => ({ agent: s.agent, path: s.root, exists: fs.existsSync(s.root) })),
+    };
+  }
+}
+
+// ---------- leitura dos arquivos de sessão ----------
+
+function readLines(file: string): any[] {
+  const out: any[] = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      /* linha incompleta (arquivo sendo escrito) */
+    }
+  }
+  return out;
+}
+
+const ts = (v: unknown, fallback: number) => {
+  const n = typeof v === 'string' ? Date.parse(v) : typeof v === 'number' ? v : NaN;
+  return Number.isFinite(n) ? n : fallback;
+};
+
+/** Mensagens que não foram digitadas pela pessoa (lembretes, comandos internos, contexto). */
+const isNoise = (text: string) => {
+  const t = text.trimStart();
+  return !t || t.startsWith('<') || t.startsWith('Caveat:') || t.startsWith('[Request interrupted');
+};
+
+const titleFrom = (text: string) => {
+  const line = text.trim().split('\n')[0].replace(/\s+/g, ' ');
+  return line.length > 60 ? line.slice(0, 57) + '…' : line || 'Conversa importada';
+};
+
+function finish(sessionId: string, cwd: string | null, title: string | null, items: ChatItem[], userMessages: number, mtime: number): Parsed {
+  const firstUser = items.find((i) => i.kind === 'user');
+  return {
+    sessionId,
+    cwd,
+    title: title?.trim() ? titleFrom(title) : titleFrom(firstUser?.text ?? ''),
+    items,
+    userMessages,
+    firstTs: items[0]?.ts ?? mtime,
+    lastTs: items.at(-1)?.ts ?? mtime,
+  };
+}
+
+export function parseClaude(file: string): Parsed {
+  const lines = readLines(file);
+  const mtime = fs.statSync(file).mtimeMs;
+  const items: ChatItem[] = [];
+  const tools = new Map<string, ChatItem>();
+  let cwd: string | null = null;
+  let title: string | null = null;
+  let userMessages = 0;
+  const sessionId = path.basename(file, '.jsonl');
+
+  for (const l of lines) {
+    if (!cwd && typeof l.cwd === 'string') cwd = l.cwd;
+    if (l.type === 'custom-title' && l.customTitle) title = l.customTitle;
+    else if (l.type === 'summary' && l.summary && !title) title = l.summary;
+    if (l.isSidechain) continue;
+    const at = ts(l.timestamp, mtime);
+    const content = l.message?.content;
+
+    if (l.type === 'user' && !l.isMeta) {
+      if (typeof content === 'string') {
+        if (!isNoise(content)) {
+          items.push({ id: `imp_${l.uuid ?? items.length}`, threadId: '', ts: at, kind: 'user', text: content });
+          userMessages++;
+        }
+      } else if (Array.isArray(content)) {
+        const text = content
+          .filter((b: any) => b.type === 'text')
+          .map((b: any) => b.text)
+          .join('\n');
+        if (text && !isNoise(text)) {
+          items.push({ id: `imp_${l.uuid ?? items.length}`, threadId: '', ts: at, kind: 'user', text });
+          userMessages++;
+        }
+        for (const b of content) {
+          if (b.type !== 'tool_result') continue;
+          const tool = tools.get(b.tool_use_id);
+          if (tool?.tool) {
+            tool.tool = { ...tool.tool, output: truncate(stringifyContent(b.content), 4000), status: b.is_error ? 'error' : 'done' };
+          }
+        }
+      }
+    } else if (l.type === 'assistant' && Array.isArray(content)) {
+      content.forEach((b: any, n: number) => {
+        const id = `imp_${l.uuid ?? items.length}_${n}`;
+        if (b.type === 'text' && b.text?.trim()) {
+          items.push({ id, threadId: '', ts: at, kind: 'assistant', text: b.text });
+        } else if (b.type === 'tool_use') {
+          const item: ChatItem = { id, threadId: '', ts: at, kind: 'tool', tool: { name: b.name, input: b.input, status: 'done' } };
+          tools.set(b.id, item);
+          items.push(item);
+        }
+      });
+    }
+  }
+  return finish(sessionId, cwd, title, items, userMessages, mtime);
+}
+
+export function parseCodex(file: string): Parsed {
+  const lines = readLines(file);
+  const mtime = fs.statSync(file).mtimeMs;
+  const items: ChatItem[] = [];
+  const calls = new Map<string, ChatItem>();
+  let cwd: string | null = null;
+  let sessionId = path.basename(file, '.jsonl').slice(-36);
+  let userMessages = 0;
+
+  lines.forEach((l, n) => {
+    const p = l.payload ?? {};
+    const at = ts(l.timestamp, mtime);
+    if (l.type === 'session_meta') {
+      if (p.id) sessionId = p.id;
+      if (p.cwd && !cwd) cwd = p.cwd;
+      return;
+    }
+    if (l.type === 'turn_context' && p.cwd && !cwd) cwd = p.cwd;
+    if (l.type !== 'response_item') return;
+    const id = `imp_${l.ordinal ?? n}`;
+    if (p.type === 'message') {
+      const parts = Array.isArray(p.content) ? p.content : [];
+      const text = parts
+        .filter((c: any) => c.type === 'input_text' || c.type === 'output_text' || c.type === 'text')
+        .map((c: any) => c.text)
+        .join('\n');
+      if (p.role === 'user' && !isNoise(text)) {
+        items.push({ id, threadId: '', ts: at, kind: 'user', text });
+        userMessages++;
+      } else if (p.role === 'assistant' && text.trim()) {
+        items.push({ id, threadId: '', ts: at, kind: 'assistant', text });
+      }
+    } else if (p.type === 'function_call' || p.type === 'custom_tool_call' || p.type === 'local_shell_call') {
+      let input: unknown = p.arguments ?? p.input ?? p.action;
+      if (typeof input === 'string') {
+        try {
+          input = JSON.parse(input);
+        } catch {
+          /* mantém o texto */
+        }
+      }
+      const name = p.type === 'local_shell_call' ? 'Shell' : p.name === 'shell' || p.name === 'exec_command' ? 'Shell' : (p.name ?? 'Ferramenta');
+      const item: ChatItem = { id, threadId: '', ts: at, kind: 'tool', tool: { name, input, status: 'done' } };
+      if (p.call_id) calls.set(p.call_id, item);
+      items.push(item);
+    } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
+      const item = calls.get(p.call_id);
+      const out = typeof p.output === 'string' ? p.output : stringifyContent(p.output?.content ?? p.output);
+      if (item?.tool) item.tool = { ...item.tool, output: truncate(out, 4000) };
+    }
+  });
+  return finish(sessionId, cwd, null, items, userMessages, mtime);
+}
+
+function withHeader(threadId: string, agent: AgentKind, parsed: Parsed): ChatItem[] {
+  const label = agent === 'claude' ? 'Claude Code' : 'Codex';
+  let items = parsed.items;
+  const header: ChatItem[] = [
+    {
+      id: 'imp_header',
+      threadId,
+      ts: parsed.firstTs,
+      kind: 'system',
+      text: `Conversa importada do ${label} (criada fora da plataforma). Você pode continuar daqui.`,
+    },
+  ];
+  if (items.length > MAX_ITEMS) {
+    header.push({
+      id: 'imp_omitted',
+      threadId,
+      ts: parsed.firstTs,
+      kind: 'system',
+      text: `${items.length - MAX_ITEMS} mensagens antigas não são exibidas (o agente continua lembrando delas).`,
+    });
+    items = items.slice(-MAX_ITEMS);
+  }
+  return [...header, ...items].map((i) => ({ ...i, threadId }));
+}

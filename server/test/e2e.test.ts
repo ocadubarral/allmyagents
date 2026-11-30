@@ -17,6 +17,47 @@ const PORT = 43000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-data-'));
 const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-proj-'));
+// "~/.claude" e "~/.codex" falsos, com sessões criadas fora da plataforma
+const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-claudehome-'));
+const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-codexhome-'));
+const termProject = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-term-'));
+const codexProject = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-codexproj-'));
+const CLAUDE_SESSION = '11111111-2222-4333-8444-555555555555';
+const CODEX_SESSION = '019a0000-aaaa-7bbb-8ccc-dddddddddddd';
+const claudeSessionDir = path.join(claudeHome, 'projects', termProject.replace(/[^a-zA-Z0-9]/g, '-'));
+const claudeSessionFile = path.join(claudeSessionDir, `${CLAUDE_SESSION}.jsonl`);
+const jl = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+
+function writeFixtures() {
+  fs.mkdirSync(claudeSessionDir, { recursive: true });
+  const base = { cwd: termProject, sessionId: CLAUDE_SESSION, isSidechain: false };
+  fs.writeFileSync(
+    claudeSessionFile,
+    jl(
+      { type: 'queue-operation', operation: 'enqueue' },
+      { ...base, type: 'user', uuid: 'u1', timestamp: '2026-11-01T10:00:00Z', message: { role: 'user', content: 'Crie um README para o projeto' } },
+      { ...base, type: 'user', uuid: 'u0', isMeta: true, timestamp: '2026-11-01T10:00:00Z', message: { role: 'user', content: 'Caveat: interno' } },
+      { ...base, type: 'assistant', uuid: 'a1', timestamp: '2026-11-01T10:00:05Z', message: { content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'Vou criar.' }, { type: 'tool_use', id: 'tu1', name: 'Write', input: { file_path: 'README.md' } }] } },
+      { ...base, type: 'user', uuid: 'u2', timestamp: '2026-11-01T10:00:06Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'arquivo criado' }] } },
+      { ...base, type: 'user', uuid: 'u3', timestamp: '2026-11-01T10:00:07Z', message: { role: 'user', content: '<command-name>/clear</command-name>' } },
+      { ...base, type: 'assistant', uuid: 'a2', timestamp: '2026-11-01T10:00:08Z', message: { content: [{ type: 'text', text: 'README criado!' }] } },
+      { type: 'custom-title', customTitle: 'Criar README', sessionId: CLAUDE_SESSION },
+    ),
+  );
+  const codexDir = path.join(codexHome, 'sessions', '2026', '11', '02');
+  fs.mkdirSync(codexDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(codexDir, `rollout-2026-11-02T09-00-00-${CODEX_SESSION}.jsonl`),
+    jl(
+      { timestamp: '2026-11-02T09:00:00Z', type: 'session_meta', payload: { id: CODEX_SESSION, cwd: codexProject, source: 'cli' } },
+      { timestamp: '2026-11-02T09:00:01Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>x</environment_context>' }] } },
+      { timestamp: '2026-11-02T09:00:02Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Rode os testes' }] } },
+      { timestamp: '2026-11-02T09:00:03Z', type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'c1', arguments: '{"command":["npm","test"]}' } },
+      { timestamp: '2026-11-02T09:00:04Z', type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'ok 3 testes' } },
+      { timestamp: '2026-11-02T09:00:05Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Todos passaram.' }] } },
+    ),
+  );
+}
 
 let server: ChildProcess;
 let cookie = '';
@@ -61,6 +102,7 @@ async function sendAndWait(threadId: string, text: string) {
 }
 
 before(async () => {
+  writeFixtures();
   server = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: path.join(here, '..'),
     env: {
@@ -70,6 +112,8 @@ before(async () => {
       ALLMYAGENTS_DATA: dataDir,
       CLAUDE_BIN: path.join(here, 'fakes/claude.mjs'),
       CODEX_BIN: path.join(here, 'fakes/codex.mjs'),
+      ALLMYAGENTS_CLAUDE_HOME: claudeHome,
+      ALLMYAGENTS_CODEX_HOME: codexHome,
       // credencial "do servidor" que NÃO pode vazar para contas isoladas
       CLAUDE_CODE_OAUTH_TOKEN: 'token-do-servidor',
     },
@@ -93,7 +137,7 @@ after(() => {
   ws?.close();
   server?.kill();
   fs.rmSync(dataDir, { recursive: true, force: true });
-  fs.rmSync(projectDir, { recursive: true, force: true });
+  for (const d of [projectDir, claudeHome, codexHome, termProject, codexProject]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test('autenticação: primeiro acesso, login e proteção das rotas', async () => {
@@ -195,6 +239,82 @@ test('contas: login da assinatura Claude pela interface, token, API key e login 
   if (process.platform !== 'win32') {
     assert.equal(fs.statSync(path.join(dataDir, 'secrets.json')).mode & 0o077, 0, 'secrets.json deve ser privado');
   }
+});
+
+test('importação automática de projetos e conversas criados fora da plataforma', async () => {
+  await call('/api/import/scan', { body: {} });
+  let { data } = await call<Bootstrap>('/api/bootstrap');
+  const same = (a: string, b: string) => fs.realpathSync(a) === fs.realpathSync(b);
+  const term = data.projects.find((p) => same(p.path, termProject))!;
+  const cdx = data.projects.find((p) => same(p.path, codexProject))!;
+  assert.ok(term && cdx, 'projetos do terminal não foram importados');
+  assert.equal(term.name, path.basename(termProject));
+
+  const ct = data.threads.find((t) => t.sessionId === CLAUDE_SESSION)!;
+  assert.equal(ct.projectId, term.id);
+  assert.equal(ct.title, 'Criar README');
+  assert.equal(ct.importedFrom, 'claude');
+  let items = (await call<ChatItem[]>(`/api/threads/${ct.id}/items`)).data;
+  assert.deepEqual(
+    items.map((i) => i.kind),
+    ['system', 'user', 'assistant', 'tool', 'assistant'],
+  );
+  assert.equal(items[3].tool!.output, 'arquivo criado');
+
+  const xt = data.threads.find((t) => t.sessionId === CODEX_SESSION)!;
+  assert.equal(xt.projectId, cdx.id);
+  assert.equal(xt.title, 'Rode os testes');
+  const xitems = (await call<ChatItem[]>(`/api/threads/${xt.id}/items`)).data;
+  assert.deepEqual(
+    xitems.map((i) => i.kind),
+    ['system', 'user', 'tool', 'assistant'],
+  );
+  assert.equal(xitems[2].tool!.output, 'ok 3 testes');
+
+  // varrer de novo não duplica nada
+  await call('/api/import/scan', { body: {} });
+  assert.equal((await call<Bootstrap>('/api/bootstrap')).data.threads.length, data.threads.length);
+
+  // a pessoa continua a conversa no terminal: o histórico acompanha
+  fs.appendFileSync(
+    claudeSessionFile,
+    jl({ cwd: termProject, sessionId: CLAUDE_SESSION, type: 'user', uuid: 'u9', timestamp: '2026-11-03T10:00:00Z', message: { role: 'user', content: 'Agora traduza para inglês' } }),
+  );
+  await call('/api/import/scan', { body: {} });
+  items = (await call<ChatItem[]>(`/api/threads/${ct.id}/items`)).data;
+  assert.equal(items.at(-1)!.text, 'Agora traduza para inglês');
+  assert.ok(events.some((e) => e.type === 'items.replace' && e.threadId === ct.id));
+
+  // um projeto novo criado no terminal aparece sozinho
+  const novo = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-novo-'));
+  const novoDir = path.join(claudeHome, 'projects', novo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(novoDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(novoDir, '99999999-2222-4333-8444-555555555555.jsonl'),
+    jl({ cwd: novo, type: 'user', uuid: 'n1', timestamp: '2026-11-04T10:00:00Z', message: { role: 'user', content: 'Oi, projeto novo' } }),
+  );
+  await call('/api/import/scan', { body: {} });
+  data = (await call<Bootstrap>('/api/bootstrap')).data;
+  const np = data.projects.find((p) => same(p.path, novo))!;
+  assert.ok(np, 'projeto novo não apareceu');
+
+  // continuar pela plataforma com uma conta conectada: a sessão é copiada para essa conta e retomada
+  await call(`/api/threads/${ct.id}`, { method: 'PATCH', body: { settings: { ...ct.settings, accountId: acc.claudeToken.id } } });
+  const after = await sendAndWait(ct.id, 'Continue daqui');
+  const reply = after.at(-2)!.text!;
+  assert.ok(reply.includes('retomada: sim') && reply.includes('config: isolada'), reply);
+  const copied = path.join(dataDir, 'shared', 'claude-projects', path.basename(claudeSessionDir), `${CLAUDE_SESSION}.jsonl`);
+  assert.ok(fs.existsSync(copied), 'sessão não foi copiada para a conta');
+  assert.equal(threadState(ct.id)!.syncFromFile, false);
+
+  // removido pelo usuário: não volta na próxima varredura
+  await call(`/api/projects/${np.id}`, { method: 'DELETE' });
+  await call('/api/import/scan', { body: {} });
+  data = (await call<Bootstrap>('/api/bootstrap')).data;
+  assert.ok(!data.projects.some((p) => same(p.path, novo)), 'projeto removido voltou');
+  const st = (await call('/api/import/status')).data;
+  assert.equal(st.ignoredProjects, 1);
+  fs.rmSync(novo, { recursive: true, force: true });
 });
 
 let project: Project;
@@ -316,7 +436,7 @@ test('remover conta, dispositivo e projeto', async () => {
 
   await call(`/api/projects/${project.id}`, { method: 'DELETE' });
   const { data } = await call<Bootstrap>('/api/bootstrap');
-  assert.equal(data.projects.length, 0);
-  assert.equal(data.threads.length, 0);
+  assert.ok(!data.projects.some((p) => p.id === project.id));
+  assert.ok(!data.threads.some((t) => t.projectId === project.id));
   assert.ok(fs.existsSync(projectDir), 'os arquivos do projeto não podem ser apagados');
 });

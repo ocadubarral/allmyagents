@@ -37,7 +37,9 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
     {
       done: projects.length > 0,
       title: 'Adicionar um projeto',
-      detail: projects.length ? `${projects.length} projeto(s)` : 'Aponte para uma pasta do servidor ou clone um repositório.',
+      detail: projects.length
+        ? `${projects.length} projeto(s)`
+        : 'Os projetos que você já usa no Claude Code e no Codex aparecem aqui sozinhos. Para outros, aponte uma pasta ou clone um repositório.',
       action: (
         <button className="btn small" onClick={() => setCreating(true)}>
           Novo projeto

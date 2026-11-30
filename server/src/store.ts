@@ -151,6 +151,15 @@ export class Store {
     return item;
   }
 
+  /** Substitui todo o histórico de uma conversa (usado na importação). */
+  replaceItems(threadId: string, items: ChatItem[]) {
+    const file = path.join(this.threadsDir, `${threadId}.jsonl`);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, items.map((i) => JSON.stringify(i)).join('\n') + (items.length ? '\n' : ''), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    this.itemCache.set(threadId, [...items]);
+  }
+
   // ---------- contas ----------
   get accounts() {
     return this.state.accounts;

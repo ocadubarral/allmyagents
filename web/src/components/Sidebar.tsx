@@ -69,7 +69,7 @@ export function Sidebar({ route }: { route: Route }) {
               </div>
               {!isCollapsed && (
                 <ul className="thread-list">
-                  {threads.map((t) => (
+                  {threads.slice(0, 5).map((t) => (
                     <li key={t.id}>
                       <a
                         href={`#/t/${t.id}`}
@@ -82,6 +82,13 @@ export function Sidebar({ route }: { route: Route }) {
                       </a>
                     </li>
                   ))}
+                  {threads.length > 5 && (
+                    <li className="tiny pad-l">
+                      <a className="more-link" href={`#/p/${p.id}`}>
+                        Ver todas ({threads.length})
+                      </a>
+                    </li>
+                  )}
                   {threads.length === 0 && (
                     <li className="muted tiny pad-l">
                       <button className="link" onClick={() => newThread(p.id).catch((e) => alert(errMsg(e)))}>

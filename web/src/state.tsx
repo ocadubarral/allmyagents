@@ -65,6 +65,8 @@ function reducer(s: State, a: Action): State {
           return { ...s, catalogs: e.catalogs };
         case 'draft':
           return { ...s, drafts: { ...s.drafts, [e.threadId]: e.text } };
+        case 'items.replace':
+          return s.items[e.threadId] ? { ...s, items: { ...s.items, [e.threadId]: e.items } } : s;
         case 'item.upsert': {
           const list = s.items[e.item.threadId];
           if (!list) return s; // conversa não aberta: carrega quando abrir

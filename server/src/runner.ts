@@ -5,10 +5,11 @@ import { HttpError } from './auth.ts';
 import { newId, type Store } from './store.ts';
 import { isWindows, killTree, spawnCli, type Bus } from './util.ts';
 import type { Accounts } from './accounts.ts';
+import type { Importer } from './importer.ts';
 import { claudeCommand, ClaudeParser } from './agents/claude.ts';
 import { codexCommand, CodexParser } from './agents/codex.ts';
 import type { ItemInput, OutputParser, RunSink } from './agents/types.ts';
-import type { Thread } from '../../shared/types.ts';
+import type { Project, Thread } from '../../shared/types.ts';
 
 interface ActiveRun {
   child: ChildProcess;
@@ -18,6 +19,8 @@ interface ActiveRun {
 /** Executa os turnos das conversas: um processo do CLI por mensagem enviada. */
 export class Runner {
   private runs = new Map<string, ActiveRun>();
+  private starting = new Set<string>();
+  private importer?: Importer;
 
   constructor(
     private store: Store,
@@ -33,8 +36,16 @@ export class Runner {
     }
   }
 
+  setImporter(importer: Importer) {
+    this.importer = importer;
+  }
+
   isRunning(threadId: string) {
     return this.runs.has(threadId);
+  }
+
+  get busy() {
+    return this.runs.size > 0 || this.starting.size > 0;
   }
 
   private saveThread(t: Thread) {
@@ -54,8 +65,20 @@ export class Runner {
     if (!thread) throw new HttpError(404, 'Conversa não encontrada.');
     const project = this.store.project(thread.projectId);
     if (!project) throw new HttpError(404, 'Projeto não encontrado.');
-    if (this.runs.has(threadId)) throw new HttpError(409, 'O agente ainda está trabalhando nesta conversa.');
+    if (this.runs.has(threadId) || this.starting.has(threadId)) {
+      throw new HttpError(409, 'O agente ainda está trabalhando nesta conversa.');
+    }
     if (!text.trim()) throw new HttpError(400, 'Mensagem vazia.');
+    this.starting.add(threadId);
+    try {
+      await this.start(thread, project, text);
+    } finally {
+      this.starting.delete(threadId);
+    }
+  }
+
+  private async start(thread: Thread, project: Project, text: string) {
+    const threadId = thread.id;
     if (!fs.existsSync(project.path)) throw new HttpError(400, `A pasta do projeto não existe: ${project.path}`);
 
     const s = thread.settings;
@@ -66,10 +89,13 @@ export class Runner {
     // Continua a sessão nativa do agente quando possível.
     let sessionId: string | null = null;
     if (thread.sessionId) {
-      if (
-        thread.sessionAgent === s.agent &&
-        this.accounts.canShareSession(s.agent, thread.sessionAccountId, accountId)
-      ) {
+      let resumable =
+        thread.sessionAgent === s.agent && this.accounts.canShareSession(s.agent, thread.sessionAccountId, accountId);
+      // sessão guardada em outra conta (ex.: importada do terminal): copia para a conta escolhida
+      if (!resumable && thread.sessionAgent === s.agent && this.importer) {
+        resumable = await this.importer.ensureSessionFor(s.agent, thread.sessionId, account);
+      }
+      if (resumable) {
         sessionId = thread.sessionId;
       } else {
         this.addItem(threadId, {
@@ -87,6 +113,8 @@ export class Runner {
       ...thread,
       title: thread.title === 'Nova conversa' ? deriveTitle(text) : thread.title,
       sessionId,
+      sessionAccountId: sessionId ? accountId : thread.sessionAccountId,
+      syncFromFile: false,
       status: 'running',
       lastError: undefined,
       updatedAt: now,
@@ -111,7 +139,14 @@ export class Runner {
       item: (i) => this.addItem(threadId, i),
       session: (id) => {
         if (current.sessionId === id && current.sessionAccountId === accountId) return;
-        current = this.saveThread({ ...current, sessionId: id, sessionAgent: s.agent, sessionAccountId: accountId });
+        const known = new Set([...(current.knownSessionIds ?? []), id]);
+        current = this.saveThread({
+          ...current,
+          sessionId: id,
+          sessionAgent: s.agent,
+          sessionAccountId: accountId,
+          knownSessionIds: [...known],
+        });
       },
       draft: (t) => {
         pendingDraft = t;

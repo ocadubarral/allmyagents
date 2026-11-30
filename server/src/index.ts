@@ -10,6 +10,7 @@ import { newId, Store } from './store.ts';
 import { Bus, run } from './util.ts';
 import { Accounts } from './accounts.ts';
 import { Runner } from './runner.ts';
+import { Importer } from './importer.ts';
 import { getCatalogs } from './agents/catalog.ts';
 import type { AccessLevel, AgentKind, Project, Thread, ThreadSettings } from '../../shared/types.ts';
 
@@ -33,6 +34,8 @@ const auth = new Auth(config.dataDir);
 const bus = new Bus();
 const accounts = new Accounts(store, bus);
 const runner = new Runner(store, bus, accounts);
+const importer = new Importer(store, bus, () => runner.busy);
+runner.setImporter(importer);
 
 const app = express();
 app.set('trust proxy', 'loopback');
@@ -192,6 +195,8 @@ function createProject(name: string, dir: string, settings: unknown) {
   };
   store.upsertProject(project);
   bus.emit({ type: 'project.upsert', project });
+  importer.unignoreProject(project.path);
+  void importer.scan(); // traz conversas que já existam nessa pasta
   return project;
 }
 
@@ -243,6 +248,8 @@ app.delete(
   h((req) => {
     const ids = store.threads.filter((t) => t.projectId === req.params.id).map((t) => t.id);
     for (const id of ids) runner.stop(id);
+    const p = store.project(req.params.id);
+    if (p) importer.ignoreProject(p.path); // removido: não importar de novo
     store.deleteProject(req.params.id);
     for (const id of ids) bus.emit({ type: 'thread.delete', id });
     bus.emit({ type: 'project.delete', id: req.params.id });
@@ -374,6 +381,8 @@ app.delete(
   '/api/threads/:id',
   h((req) => {
     runner.stop(req.params.id);
+    const t = store.thread(req.params.id);
+    if (t) importer.ignoreThread(t); // apagada: não importar de novo
     store.deleteThread(req.params.id);
     bus.emit({ type: 'thread.delete', id: req.params.id });
   }),
@@ -453,6 +462,27 @@ app.post(
   '/api/accounts/:id/cancel-login',
   h((req) => {
     accounts.cancelLogin(req.params.id);
+  }),
+);
+
+// ---------- importação automática ----------
+
+app.get(
+  '/api/import/status',
+  h(() => importer.status()),
+);
+app.post(
+  '/api/import/scan',
+  h(async () => {
+    await importer.scan();
+    return importer.status();
+  }),
+);
+app.post(
+  '/api/import/clear-ignored',
+  h(async () => {
+    await importer.clearIgnored();
+    return importer.status();
   }),
 );
 
@@ -541,12 +571,15 @@ server.listen(config.port, config.host, () => {
   }
   console.log(`  Dados em ${config.dataDir}`);
   if (auth.needsSetup) console.log('  Primeiro acesso: abra o endereço acima e crie sua senha.\n');
+  importer.start();
+  if (importer.enabled) console.log(`  Importando sessões de ${importer.claudeHome} e ${importer.codexHome}`);
   void getCatalogs().then((c) =>
     c.forEach((x) => console.log(`  ${x.label}: ${x.available ? x.version : `não encontrado (${x.bin})`}`)),
   );
 });
 
 function shutdown() {
+  importer.stop();
   runner.stopAll();
   setTimeout(() => process.exit(0), 1500).unref();
   server.close(() => process.exit(0));
