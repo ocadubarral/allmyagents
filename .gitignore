@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+# dados locais (contas, senhas, conversas) nunca vão para o git
+.allmyagents/
+data/

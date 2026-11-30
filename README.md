@@ -1,0 +1,163 @@
+# AllMyAgents
+
+Uma plataforma web para gerenciar todos os seus projetos com agentes de código (**Claude Code** e **Codex**) e conversar com eles de qualquer dispositivo: computador, celular ou tablet, ao mesmo tempo e sincronizados em tempo real.
+
+- **Projetos**: cada projeto é uma pasta na máquina do servidor (ou um repositório clonado por lá).
+- **Conversas**: várias conversas por projeto, cada uma com o agente que você escolher.
+- **Várias contas**: conecte quantas contas Claude e Codex quiser (assinaturas Pro/Max, ChatGPT, chaves de API) e escolha a conta em cada conversa.
+- **Modelo, esforço e acesso** ajustáveis por conversa, valendo a partir da próxima mensagem.
+- **Multi-dispositivo**: interface responsiva e instalável no celular (PWA), protegida por senha, com lista de dispositivos conectados.
+
+> Inspirado no [t3code](https://github.com/pingdotgg/t3code): uma interface para os CLIs oficiais dos agentes, que continuam fazendo o trabalho de verdade.
+
+## Como funciona
+
+```
+ celular / notebook / tablet ──HTTPS/WebSocket──►  servidor AllMyAgents (Node)
+                                                     │
+                                                     ├─ claude -p --output-format stream-json …
+                                                     └─ codex exec --json …
+                                                          (rodando nas pastas dos seus projetos)
+```
+
+O servidor roda **na máquina onde estão os seus projetos** (seu computador, um mini-PC, uma VPS). Para cada mensagem ele executa o CLI do agente em modo não interativo, lê a saída JSON em tempo real e transmite tudo para os dispositivos conectados. As conversas continuam a sessão nativa do agente (`--resume` / `codex exec resume`), então o contexto é mantido entre mensagens.
+
+## Requisitos
+
+- Node.js 20 ou mais novo
+- Pelo menos um dos CLIs instalado na máquina do servidor:
+  ```bash
+  npm install -g @anthropic-ai/claude-code
+  ```
+  ```bash
+  npm install -g @openai/codex
+  ```
+- macOS ou Linux (no Windows, use WSL)
+
+## Instalação
+
+```bash
+git clone https://github.com/ocadubarral/allmyagents.git
+```
+```bash
+cd allmyagents && npm install && npm run build
+```
+```bash
+npm start
+```
+
+Abra `http://localhost:4317`. No primeiro acesso você cria a senha da plataforma. O terminal também mostra os endereços na rede local (ex.: `http://192.168.0.10:4317`) para abrir no celular.
+
+### Configuração (variáveis de ambiente)
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `PORT` | `4317` | Porta do servidor |
+| `HOST` | `0.0.0.0` | Use `127.0.0.1` para aceitar só conexões locais (ex.: atrás de um túnel) |
+| `ALLMYAGENTS_DATA` | `~/.allmyagents` | Onde ficam projetos, conversas, contas e senha |
+| `CLAUDE_BIN` | `claude` | Caminho do CLI do Claude Code |
+| `CODEX_BIN` | `codex` | Caminho do CLI do Codex |
+
+## Acessar de vários dispositivos
+
+- **Mesma rede (Wi-Fi de casa/escritório)**: abra `http://IP-DO-SERVIDOR:4317` no celular.
+- **De qualquer lugar (recomendado): [Tailscale](https://tailscale.com)**. Instale no servidor e no celular e acesse `http://nome-da-maquina:4317`. O tráfego fica criptografado e nada é exposto na internet.
+- **Endereço público com HTTPS: Cloudflare Tunnel**:
+  ```bash
+  cloudflared tunnel --url http://localhost:4317
+  ```
+  Nesse caso, rode o servidor com `HOST=127.0.0.1`.
+
+No celular, use “Adicionar à tela de início” para abrir como app.
+
+Em **Contas e configurações → Dispositivos conectados** você vê cada navegador logado e pode desconectá-lo; a desconexão vale na hora, inclusive para a conexão em tempo real.
+
+> Evite expor a porta 4317 diretamente na internet sem HTTPS: a senha e as conversas trafegariam sem criptografia.
+
+## Conectar contas
+
+Em **Contas e configurações → Conectar conta**. Cada conta roda **isolada**: tem o próprio diretório de configuração (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) e nenhuma credencial do servidor vaza para ela.
+
+### Claude Code
+
+| Método | Como |
+|---|---|
+| **Token da assinatura (Pro/Max)** (recomendado) | Em qualquer computador com o Claude Code, rode `claude setup-token`, faça login no navegador e cole o token gerado. Repita com outra conta para ter várias assinaturas. |
+| **Chave de API** | Cole uma chave do console.anthropic.com (cobrança por uso). |
+| **Login pelo terminal do servidor** | A plataforma mostra um comando `CLAUDE_CONFIG_DIR=… claude auth login` para rodar no servidor; depois clique em “Verificar”. |
+| **Login da máquina** | Usa o login que o Claude Code já tem no servidor (`~/.claude`). |
+
+### Codex
+
+| Método | Como |
+|---|---|
+| **Conta ChatGPT (código de dispositivo)** | A plataforma mostra um link e um código: abra o link em qualquer dispositivo (inclusive o celular), entre e digite o código. |
+| **Chave de API da OpenAI** | Cole a chave; ela é registrada direto no `CODEX_HOME` da conta. |
+| **Login pelo terminal do servidor** | Comando `CODEX_HOME=… codex login` para rodar no servidor. |
+| **Login da máquina** | Usa o login de `~/.codex`. |
+
+**Trocar de conta no meio da conversa:** entre contas Claude isoladas a sessão continua (elas compartilham a pasta de sessões). Ao trocar de agente, ou para/de o “login da máquina”, uma nova sessão do agente começa, e a conversa avisa isso.
+
+## Configurações de cada conversa
+
+| Opção | Claude Code | Codex |
+|---|---|---|
+| **Modelo** | `--model` (aliases `fable`, `opus`, `sonnet`, `haiku` ou ID completo) | `-c model=…` (lista lida de `codex debug models`) |
+| **Esforço** | `--effort` (low … max) | `-c model_reasoning_effort=…` (os níveis que o modelo suporta) |
+| **Acesso: Somente leitura** | `--permission-mode plan` | `sandbox_mode=read-only` |
+| **Acesso: Editar arquivos** | `--permission-mode acceptEdits` (comandos de terminal ficam bloqueados) | `sandbox_mode=workspace-write` |
+| **Acesso: Acesso total** (padrão) | `--permission-mode bypassPermissions` | `sandbox_mode=danger-full-access` |
+
+“Outro…” no seletor de modelo aceita qualquer ID. A última combinação usada numa conversa vira o padrão do projeto.
+
+> O Claude Code pode recusar o modo de permissões irrestritas quando roda como **root**. Prefira rodar o servidor com um usuário comum.
+
+## Segurança e dados
+
+- Tudo fica em `~/.allmyagents` (ou `ALLMYAGENTS_DATA`): `state.json` (projetos, conversas, contas), `threads/*.jsonl` (histórico), `secrets.json` (tokens e chaves, permissão `600`, nunca enviados ao navegador), `auth.json` (hash scrypt da senha e sessões), `accounts/<id>/` (configuração isolada de cada conta).
+- A sessão de cada dispositivo usa um cookie `HttpOnly` válido por 30 dias; o servidor guarda só o hash dele.
+- Após 5 senhas erradas, o login daquele IP fica bloqueado por 1 minuto.
+- Os agentes rodam com as permissões do usuário que iniciou o servidor. Com “Acesso total” eles podem executar qualquer comando nessa máquina.
+
+## Desenvolvimento
+
+```bash
+npm run dev
+```
+
+Sobe o servidor (porta 4317, recarrega sozinho) e o Vite (porta 5173, com proxy para a API). Abra `http://localhost:5173`.
+
+```bash
+npm test
+```
+
+Roda os testes dos parsers e um teste ponta a ponta que sobe o servidor de verdade com CLIs falsos (`server/test/fakes/`) e percorre autenticação, contas, conversas com os dois agentes, troca de conta/agente, parar execução e falhas.
+
+```bash
+npm run typecheck
+```
+
+### Estrutura
+
+```
+shared/types.ts          tipos usados pelo servidor e pela interface
+server/src/
+  index.ts               API HTTP + WebSocket + arquivos da interface
+  auth.ts                senha, sessões por dispositivo
+  store.ts               persistência em JSON/JSONL
+  accounts.ts            contas isoladas, verificação de login, login por dispositivo
+  runner.ts              executa cada mensagem no CLI e transmite os eventos
+  agents/claude.ts       linha de comando + parser do stream-json do Claude Code
+  agents/codex.ts        linha de comando + parser do JSONL do `codex exec`
+  agents/catalog.ts      CLIs instalados, modelos e níveis de esforço
+web/src/                 interface React (Vite)
+```
+
+## Próximos passos possíveis
+
+- Aprovar/negar comandos pela interface (hoje o nível de acesso é escolhido antes)
+- Visualizar o diff do git e fazer commit pela plataforma
+- Anexar imagens nas mensagens
+- Fila de mensagens enquanto o agente trabalha
+- Notificações push quando uma tarefa termina
+- Outros agentes (Gemini CLI, OpenCode, …)

@@ -1,0 +1,105 @@
+import { useMemo } from 'react';
+import { api, errMsg } from '../api.ts';
+import { go, useAppState } from '../state.tsx';
+import { SettingsBar } from './SettingsBar.tsx';
+import { AgentBadge, newThread, PlusIcon, StatusDot, timeAgo, TopBar } from './ui.tsx';
+import type { ThreadSettings } from '../../../shared/types.ts';
+
+export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: () => void }) {
+  const { state } = useAppState();
+  const project = state.projects[projectId];
+  const threads = useMemo(
+    () => Object.values(state.threads).filter((t) => t.projectId === projectId).sort((a, b) => b.updatedAt - a.updatedAt),
+    [state.threads, projectId],
+  );
+
+  if (!project) {
+    return (
+      <div className="view">
+        <TopBar onMenu={onMenu}>Projeto não encontrado</TopBar>
+        <div className="empty">
+          <button className="btn" onClick={() => go('/')}>
+            Voltar ao início
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const patch = (body: Record<string, unknown>) =>
+    api(`/api/projects/${project.id}`, { method: 'PATCH', body }).catch((e) => alert(errMsg(e)));
+
+  const updateDefaults = (p: Partial<ThreadSettings>) => patch({ defaults: { ...project.defaults, ...p } });
+
+  const rename = () => {
+    const name = prompt('Nome do projeto:', project.name);
+    if (name?.trim()) void patch({ name });
+  };
+  const changePath = () => {
+    const path = prompt('Pasta do projeto no servidor:', project.path);
+    if (path?.trim()) void patch({ path });
+  };
+  const remove = async () => {
+    if (!confirm(`Remover o projeto "${project.name}" e suas conversas da plataforma?\n\nOs arquivos em ${project.path} NÃO são apagados.`)) return;
+    await api(`/api/projects/${project.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
+    go('/');
+  };
+
+  return (
+    <div className="view">
+      <TopBar
+        onMenu={onMenu}
+        actions={
+          <button className="btn primary small" onClick={() => newThread(project.id).catch((e) => alert(errMsg(e)))}>
+            <PlusIcon /> Nova conversa
+          </button>
+        }
+      >
+        <button className="title-btn" onClick={rename} title="Renomear">
+          {project.name}
+        </button>
+        <div className="subtitle mono">{project.path}</div>
+      </TopBar>
+
+      <div className="page">
+        <section className="card">
+          <h3>Padrões para novas conversas</h3>
+          <p className="muted small">Cada conversa pode mudar isso depois. A última escolha feita numa conversa vira o padrão do projeto.</p>
+          <SettingsBar settings={project.defaults} onChange={updateDefaults} />
+        </section>
+
+        <section className="card">
+          <h3>Conversas</h3>
+          {threads.length === 0 && <p className="muted">Nenhuma conversa ainda.</p>}
+          <ul className="thread-cards">
+            {threads.map((t) => (
+              <li key={t.id}>
+                <a href={`#/t/${t.id}`}>
+                  <StatusDot status={t.status} />
+                  <span className="thread-title">{t.title}</span>
+                  <AgentBadge agent={t.settings.agent} />
+                  <span className="muted small">{timeAgo(t.updatedAt)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="card">
+          <h3>Projeto</h3>
+          <div className="row wrap">
+            <button className="btn" onClick={rename}>
+              Renomear
+            </button>
+            <button className="btn" onClick={changePath}>
+              Mudar pasta
+            </button>
+            <button className="btn danger" onClick={remove}>
+              Remover da plataforma
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

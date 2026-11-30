@@ -1,0 +1,143 @@
+// Tipos compartilhados entre o servidor e a interface web.
+
+export type AgentKind = 'claude' | 'codex';
+
+/** Nível de acesso unificado, traduzido para cada agente. */
+export type AccessLevel = 'readonly' | 'edit' | 'full';
+
+/**
+ * Como uma conta se autentica:
+ * - system:  usa o login já existente na máquina (~/.claude ou ~/.codex)
+ * - login:   diretório isolado; o login é feito rodando um comando no terminal do servidor
+ * - token:   token de longa duração do `claude setup-token` (assinatura Claude)
+ * - api_key: chave de API (Anthropic ou OpenAI)
+ * - device:  login por código de dispositivo (Codex / ChatGPT), feito pela própria interface
+ */
+export type AccountMethod = 'system' | 'login' | 'token' | 'api_key' | 'device';
+
+export interface AccountStatus {
+  loggedIn: boolean;
+  detail?: string;
+  checkedAt: number;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  agent: AgentKind;
+  method: AccountMethod;
+  createdAt: number;
+  status?: AccountStatus;
+  /** Comando para fazer login pelo terminal (método "login"). */
+  loginCommand?: string;
+}
+
+export interface ThreadSettings {
+  agent: AgentKind;
+  /** null = login padrão da máquina */
+  accountId: string | null;
+  /** '' = modelo padrão do CLI */
+  model: string;
+  /** '' = esforço padrão do CLI */
+  effort: string;
+  access: AccessLevel;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  defaults: ThreadSettings;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ThreadStatus = 'idle' | 'running' | 'error';
+
+export interface Thread {
+  id: string;
+  projectId: string;
+  title: string;
+  settings: ThreadSettings;
+  /** id da sessão nativa do agente (para continuar a conversa) */
+  sessionId: string | null;
+  sessionAgent: AgentKind | null;
+  sessionAccountId: string | null;
+  status: ThreadStatus;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ItemKind = 'user' | 'assistant' | 'thinking' | 'tool' | 'system' | 'error' | 'result';
+
+export interface ToolInfo {
+  name: string;
+  input?: unknown;
+  output?: string;
+  status: 'running' | 'done' | 'error';
+}
+
+export interface ChatItem {
+  id: string;
+  threadId: string;
+  ts: number;
+  kind: ItemKind;
+  text?: string;
+  tool?: ToolInfo;
+  meta?: Record<string, unknown>;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  description?: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+
+export interface AgentCatalog {
+  agent: AgentKind;
+  label: string;
+  bin: string;
+  available: boolean;
+  version?: string;
+  error?: string;
+  models: ModelOption[];
+  /** esforços quando o modelo é o padrão ou personalizado */
+  efforts: string[];
+}
+
+export interface DeviceSession {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  current?: boolean;
+}
+
+export interface Bootstrap {
+  projects: Project[];
+  threads: Thread[];
+  accounts: Account[];
+  catalogs: AgentCatalog[];
+}
+
+export type ServerEvent =
+  | { type: 'project.upsert'; project: Project }
+  | { type: 'project.delete'; id: string }
+  | { type: 'thread.upsert'; thread: Thread }
+  | { type: 'thread.delete'; id: string }
+  | { type: 'item.upsert'; item: ChatItem }
+  | { type: 'draft'; threadId: string; text: string }
+  | { type: 'account.upsert'; account: Account }
+  | { type: 'account.delete'; id: string }
+  | { type: 'login.output'; accountId: string; line: string }
+  | { type: 'login.done'; accountId: string; ok: boolean }
+  | { type: 'catalog'; catalogs: AgentCatalog[] };
+
+export const ACCESS_LABELS: Record<AccessLevel, string> = {
+  readonly: 'Somente leitura',
+  edit: 'Editar arquivos',
+  full: 'Acesso total',
+};

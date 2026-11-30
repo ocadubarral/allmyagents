@@ -1,0 +1,102 @@
+import { useMemo, useState } from 'react';
+import { go, useAppState } from '../state.tsx';
+import { NewProjectDialog } from './NewProjectDialog.tsx';
+import { AgentBadge, StatusDot, timeAgo, TopBar } from './ui.tsx';
+
+export function HomeView({ onMenu }: { onMenu: () => void }) {
+  const { state } = useAppState();
+  const [creating, setCreating] = useState(false);
+  const projects = Object.values(state.projects);
+  const accounts = Object.values(state.accounts);
+  const installed = state.catalogs.filter((c) => c.available);
+  const recent = useMemo(
+    () => Object.values(state.threads).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10),
+    [state.threads],
+  );
+
+  const steps = [
+    {
+      done: installed.length > 0,
+      title: 'Agentes instalados no servidor',
+      detail: installed.length
+        ? installed.map((c) => `${c.label} ${c.version ?? ''}`).join(' · ')
+        : 'Instale o Claude Code (npm i -g @anthropic-ai/claude-code) e/ou o Codex (npm i -g @openai/codex).',
+    },
+    {
+      done: accounts.some((a) => a.status?.loggedIn),
+      title: 'Conectar uma conta',
+      detail: accounts.length
+        ? `${accounts.length} conta(s): ${accounts.map((a) => a.name).join(', ')}`
+        : 'Conecte uma ou mais contas Claude / Codex.',
+      action: (
+        <a className="btn small" href="#/settings">
+          Contas
+        </a>
+      ),
+    },
+    {
+      done: projects.length > 0,
+      title: 'Adicionar um projeto',
+      detail: projects.length ? `${projects.length} projeto(s)` : 'Aponte para uma pasta do servidor ou clone um repositório.',
+      action: (
+        <button className="btn small" onClick={() => setCreating(true)}>
+          Novo projeto
+        </button>
+      ),
+    },
+  ];
+
+  return (
+    <div className="view">
+      <TopBar onMenu={onMenu}>
+        <span className="title-btn">Início</span>
+      </TopBar>
+      <div className="page">
+        {steps.some((s) => !s.done) && (
+          <section className="card">
+            <h3>Primeiros passos</h3>
+            <ol className="steps">
+              {steps.map((s) => (
+                <li key={s.title} className={s.done ? 'done' : ''}>
+                  <span className="step-check">{s.done ? '✓' : ''}</span>
+                  <div>
+                    <strong>{s.title}</strong>
+                    <div className="muted small">{s.detail}</div>
+                  </div>
+                  {!s.done && s.action}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        <section className="card">
+          <h3>Conversas recentes</h3>
+          {recent.length === 0 && <p className="muted">Nenhuma conversa ainda. Abra um projeto e comece uma.</p>}
+          <ul className="thread-cards">
+            {recent.map((t) => (
+              <li key={t.id}>
+                <a href={`#/t/${t.id}`}>
+                  <StatusDot status={t.status} />
+                  <span className="thread-title">{t.title}</span>
+                  <span className="muted small">{state.projects[t.projectId]?.name}</span>
+                  <AgentBadge agent={t.settings.agent} short />
+                  <span className="muted small">{timeAgo(t.updatedAt)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+      {creating && (
+        <NewProjectDialog
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false);
+            go(`/p/${id}`);
+          }}
+        />
+      )}
+    </div>
+  );
+}
