@@ -1433,3 +1433,16 @@ html:has(.win-controls:hover) .sidebar-head .brand {
     display: none;
   }
 }
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+}
+.warning-card {
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+}
+.warning-card p {
+  margin: 6px 0 0;
+}

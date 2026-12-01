@@ -190,7 +190,7 @@ app.post(
 app.get(
   '/api/bootstrap',
   h(async () => ({
-    projects: store.projects,
+    projects: store.projects.map((p) => ({ ...p, exists: fs.existsSync(p.path) })),
     threads: store.threads,
     accounts: accounts.list(),
     catalogs: await getCatalogs(),

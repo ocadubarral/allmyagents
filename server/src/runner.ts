@@ -91,9 +91,10 @@ export class Runner {
     if (thread.sessionId) {
       let resumable =
         thread.sessionAgent === s.agent && this.accounts.canShareSession(s.agent, thread.sessionAccountId, accountId);
-      // sessão guardada em outra conta (ex.: importada do terminal): copia para a conta escolhida
-      if (!resumable && thread.sessionAgent === s.agent && this.importer) {
-        resumable = await this.importer.ensureSessionFor(s.agent, thread.sessionId, account);
+      // sessão guardada em outra conta ou feita em outra pasta (ex.: importada do terminal,
+      // ou feita numa cópia de trabalho): copia para onde o agente vai procurar
+      if (thread.sessionAgent === s.agent && this.importer && (!resumable || thread.importedFrom)) {
+        resumable = (await this.importer.ensureSessionFor(s.agent, thread.sessionId, account, project.path)) || resumable;
       }
       if (resumable) {
         sessionId = thread.sessionId;

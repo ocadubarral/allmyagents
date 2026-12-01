@@ -54,6 +54,8 @@ export interface Project {
   defaults: ThreadSettings;
   createdAt: number;
   updatedAt: number;
+  /** a pasta existe neste computador? (preenchido pelo servidor) */
+  exists?: boolean;
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'error';
@@ -183,6 +185,8 @@ export interface ImportStatus {
   threadsImported: number;
   ignoredProjects: number;
   ignoredSessions: number;
+  /** o que foi encontrado na última verificação e por que ficou de fora */
+  breakdown?: { imported: number; automated: number; repeated: number; temp: number; hidden: number };
   sources: { agent: AgentKind; path: string; exists: boolean }[];
 }
 

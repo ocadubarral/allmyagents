@@ -75,7 +75,7 @@ const samePath = (a: string, b: string) =>
 const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
 
 /** muda quando as regras de importação mudam: força reler todos os arquivos uma vez */
-const RULES_VERSION = 3;
+const RULES_VERSION = 4;
 
 /**
  * De onde a sessão do Claude Code veio. Conversas de pessoas: terminal (cli), VS Code,
@@ -83,6 +83,34 @@ const RULES_VERSION = 3;
  * e servidores MCP.
  */
 const AUTOMATED_CLAUDE = /^(sdk|local-agent|mcp)/;
+
+/** Codifica a pasta como o Claude Code faz para guardar as sessões (ex.: /a/b → -a-b). */
+export const encodeClaudeProjectDir = (dir: string) => dir.replace(/[^a-zA-Z0-9]/g, '-');
+
+/**
+ * Pasta do projeto a que a conversa pertence. Conversas feitas numa cópia de trabalho
+ * (`<projeto>/.claude/worktrees/<nome>`, que o Claude apaga depois) contam no projeto original.
+ * Se a pasta não existe mais, usa o repositório git mais próximo que ainda existe.
+ */
+export function projectRootFor(cwd: string) {
+  const wt = cwd.match(/^(.*?)[\\/]\.claude[\\/]worktrees[\\/]/);
+  let dir = path.resolve(wt ? wt[1] : cwd);
+  if (exists(dir)) return dir;
+  const home = path.resolve(os.homedir());
+  for (let p = path.dirname(dir); p !== path.dirname(p) && p !== home; p = path.dirname(p)) {
+    if (exists(path.join(p, '.git'))) return p;
+  }
+  return dir; // pasta apagada: a conversa entra mesmo assim (dá para ler o histórico)
+}
+
+function exists(p: string) {
+  try {
+    fs.statSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Pastas temporárias (macOS /var/folders/…/T, /tmp, %TEMP% no Windows). */
 export function isTempDir(dir: string) {
@@ -104,6 +132,7 @@ export class Importer {
   private state: ImportState;
   private timer?: NodeJS.Timeout;
   private scanning: Promise<void> | null = null;
+  private breakdown: ImportStatus['breakdown'];
   readonly enabled = process.env.ALLMYAGENTS_IMPORT !== '0';
   readonly claudeHome = path.resolve(
     process.env.ALLMYAGENTS_CLAUDE_HOME ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
@@ -269,18 +298,25 @@ export class Importer {
         this.apply(src, file, this.parse(src, file, st), false);
       }
     }
+    // 4) resumo: o que foi encontrado e por que ficou de fora
+    const b = { imported: 0, automated: 0, repeated: 0, temp: 0, hidden: 0 };
+    for (const m of Object.values(this.state.files)) {
+      if (!m.cwd || m.userMessages === 0) continue;
+      if (m.automated) b.automated++;
+      else if (repeated(m)) b.repeated++;
+      else if (isTempDir(m.cwd)) b.temp++;
+      else if (this.threadFor(m.agent, m.sessionId)) b.imported++;
+      else b.hidden++;
+    }
+    this.breakdown = b;
     this.state.lastScanAt = Date.now();
     this.save();
   }
 
   private wanted(agent: AgentKind, sessionId: string, cwd: string) {
     if (this.state.ignoredSessions.includes(sessionKey(agent, sessionId))) return false;
-    if (this.state.ignoredPaths.some((p) => samePath(p, cwd))) return false;
-    try {
-      return fs.statSync(cwd).isDirectory();
-    } catch {
-      return false; // pasta não existe mais neste computador
-    }
+    const root = projectRootFor(cwd);
+    return !this.state.ignoredPaths.some((p) => samePath(p, root) || samePath(p, cwd));
   }
 
   private threadFor(agent: AgentKind, sessionId: string) {
@@ -332,7 +368,7 @@ export class Importer {
     }
     if (!this.wanted(src.agent, parsed.sessionId, parsed.cwd)) return;
 
-    const project = this.projectFor(parsed.cwd, src.agent);
+    const project = this.projectFor(projectRootFor(parsed.cwd), src.agent);
     const defaultAccount = this.managed(src.agent)[0]?.id ?? src.accountId;
     const thread: Thread = {
       id: newId('t_'),
@@ -372,7 +408,15 @@ export class Importer {
 
   private projectFor(cwd: string, agent: AgentKind): Project {
     const found = this.store.projects.find((p) => samePath(p.path, cwd));
-    if (found) return found;
+    if (found) {
+      // projeto da pasta pessoal criado antes com o nome do usuário
+      if (samePath(found.path, os.homedir()) && found.name === path.basename(os.homedir())) {
+        const renamed = this.store.upsertProject({ ...found, name: 'Pasta pessoal' });
+        this.bus.emit({ type: 'project.upsert', project: renamed });
+        return renamed;
+      }
+      return found;
+    }
     const now = Date.now();
     const project: Project = {
       id: newId('p_'),
@@ -428,7 +472,7 @@ export class Importer {
    * Garante que a sessão possa ser continuada com a conta escolhida: se o arquivo da sessão
    * está guardado em outra conta, copia-o para a pasta de sessões dessa conta.
    */
-  async ensureSessionFor(agent: AgentKind, sessionId: string, account: Account | undefined): Promise<boolean> {
+  async ensureSessionFor(agent: AgentKind, sessionId: string, account: Account | undefined, cwd?: string): Promise<boolean> {
     const find = () =>
       Object.entries(this.state.files).find(([f, m]) => m.agent === agent && m.sessionId === sessionId && fs.existsSync(f));
     let entry = find();
@@ -439,10 +483,13 @@ export class Importer {
     if (!entry) return false;
     const [file, meta] = entry;
     const targetRoot = this.rootFor(agent, account);
-    if (samePath(meta.root, targetRoot)) return true;
-    const dest = path.join(targetRoot, path.relative(meta.root, file));
+    // Claude: a sessão é procurada na pasta do projeto atual; se a conversa foi feita numa
+    // cópia de trabalho (já apagada), ela precisa estar também na pasta do projeto
+    const dests = [path.join(targetRoot, path.relative(meta.root, file))];
+    if (agent === 'claude' && cwd) dests.push(path.join(targetRoot, encodeClaudeProjectDir(path.resolve(cwd)), path.basename(file)));
     try {
-      if (!fs.existsSync(dest)) {
+      for (const dest of dests) {
+        if (samePath(dest, file) || fs.existsSync(dest)) continue;
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.copyFileSync(file, dest);
       }
@@ -463,6 +510,7 @@ export class Importer {
       threadsImported: this.store.threads.filter((t) => t.importedFrom).length,
       ignoredProjects: this.state.ignoredPaths.length,
       ignoredSessions: this.state.ignoredSessions.length,
+      breakdown: this.breakdown,
       sources: this.sources().map((s) => ({ agent: s.agent, path: s.root, exists: fs.existsSync(s.root) })),
     };
   }

@@ -3,7 +3,7 @@ import { hostApi } from '../api.ts';
 import type { RelayStatus } from '../../../shared/types.ts';
 import { go, useAppState } from '../state.tsx';
 import { NewProjectDialog } from './NewProjectDialog.tsx';
-import { AgentBadge, StatusDot, timeAgo, TopBar } from './ui.tsx';
+import { StatusDot, timeAgo, TopBar } from './ui.tsx';
 
 export function HomeView({ onMenu }: { onMenu: () => void }) {
   const { state, cloud } = useAppState();
@@ -120,7 +120,6 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
                   <StatusDot status={t.status} />
                   <span className="thread-title">{t.title}</span>
                   <span className="muted small">{state.projects[t.projectId]?.name}</span>
-                  <AgentBadge agent={t.settings.agent} short />
                   <span className="muted small">{timeAgo(t.updatedAt)}</span>
                 </a>
               </li>

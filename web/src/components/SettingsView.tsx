@@ -444,9 +444,32 @@ function ImportSection({ host, multi }: { host: Host; multi: boolean }) {
             Projetos e conversas que você cria direto no Claude Code ou no Codex (terminal, IDE) aparecem aqui sozinhos, verificados a cada 20
             segundos. Conversas importadas podem ser continuadas com qualquer conta conectada.
           </p>
-          <p className="small">
-            {st.threadsImported} conversa(s) importada(s) de {st.sessionsFound} sessão(ões) encontrada(s)
-            {st.lastScanAt ? ` · última verificação ${timeAgo(st.lastScanAt)}` : ''}
+          {st.breakdown ? (
+            <div className="breakdown">
+              <div>
+                <strong>{st.breakdown.imported}</strong> conversa(s) suas aparecem aqui
+                {st.lastScanAt ? <span className="muted"> · verificado {timeAgo(st.lastScanAt)}</span> : null}
+              </div>
+              {st.breakdown.automated + st.breakdown.repeated + st.breakdown.temp > 0 && (
+                <div className="muted small">
+                  Ficaram de fora por não serem conversas suas:{' '}
+                  {[
+                    st.breakdown.automated && `${st.breakdown.automated} de programas, rotinas agendadas ou Cowork`,
+                    st.breakdown.repeated && `${st.breakdown.repeated} de robôs (o mesmo texto repetido várias vezes)`,
+                    st.breakdown.temp && `${st.breakdown.temp} em pastas temporárias`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              )}
+              {st.breakdown.hidden > 0 && <div className="muted small">{st.breakdown.hidden} de projetos ou conversas que você ocultou.</div>}
+            </div>
+          ) : (
+            <p className="small">Verificando…</p>
+          )}
+          <p className="muted tiny">
+            Só aparecem conversas guardadas neste computador. Sessões do Claude Code na nuvem (claude.ai/code) ficam na sua conta da
+            Anthropic e não podem ser importadas.
           </p>
           <ul className="agent-list">
             {st.sources.map((s) => (

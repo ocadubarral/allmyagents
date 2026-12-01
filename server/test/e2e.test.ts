@@ -263,7 +263,8 @@ test('contas: login da assinatura Claude pela interface, token, API key e login 
 test('importação automática de projetos e conversas criados fora da plataforma', async () => {
   await call('/api/import/scan', { body: {} });
   let { data } = await call<Bootstrap>('/api/bootstrap');
-  const same = (a: string, b: string) => fs.realpathSync(a) === fs.realpathSync(b);
+  const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+  const same = (a: string, b: string) => real(a) === real(b);
   const term = data.projects.find((p) => same(p.path, termProject))!;
   const cdx = data.projects.find((p) => same(p.path, codexProject))!;
   assert.ok(term && cdx, 'projetos do terminal não foram importados');
@@ -337,6 +338,42 @@ test('importação automática de projetos e conversas criados fora da plataform
   data = (await call<Bootstrap>('/api/bootstrap')).data;
   const np = data.projects.find((p) => same(p.path, novo))!;
   assert.ok(np, 'projeto novo não apareceu');
+
+  // conversa feita numa cópia de trabalho do Claude (já apagada) conta no projeto original
+  const WT = '77777777-2222-4333-8444-555555555555';
+  const wtCwd = path.join(termProject, '.claude', 'worktrees', 'feature-x');
+  const wtDir = path.join(claudeHome, 'projects', wtCwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(wtDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(wtDir, `${WT}.jsonl`),
+    jl({ cwd: wtCwd, sessionId: WT, entrypoint: 'claude-desktop', type: 'user', uuid: 'w1', timestamp: '2026-11-07T10:00:00Z', message: { role: 'user', content: 'Implemente o login social' } }),
+  );
+  // conversa de uma pasta que não existe mais: entra mesmo assim, com o projeto marcado
+  const goneCwd = path.join(os.tmpdir(), 'ama-pasta-apagada-xyz');
+  const goneDir = path.join(claudeHome, 'projects', goneCwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(goneDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(goneDir, '88888888-2222-4333-8444-555555555555.jsonl'),
+    jl({ cwd: goneCwd, entrypoint: 'cli', type: 'user', uuid: 'g1', timestamp: '2026-11-08T10:00:00Z', message: { role: 'user', content: 'Projeto antigo que apaguei' } }),
+  );
+  await call('/api/import/scan', { body: {} });
+  data = (await call<Bootstrap>('/api/bootstrap')).data;
+  const wtThread = data.threads.find((t) => t.sessionId === WT)!;
+  assert.ok(wtThread, 'conversa da cópia de trabalho não foi importada');
+  assert.equal(wtThread.projectId, term.id, 'conversa da cópia de trabalho virou outro projeto');
+  const gone = data.projects.find((p) => p.path === goneCwd)!;
+  assert.ok(gone && gone.exists === false, 'conversa de pasta apagada não entrou');
+  const st0 = (await call('/api/import/status')).data;
+  assert.ok(st0.breakdown.imported >= 4 && st0.breakdown.automated >= 2 && st0.breakdown.repeated >= 3, JSON.stringify(st0.breakdown));
+
+  // retomar a conversa da cópia apagada a partir da pasta do projeto
+  await call(`/api/threads/${wtThread.id}`, { method: 'PATCH', body: { settings: { ...wtThread.settings, accountId: acc.claudeToken.id } } });
+  const wtReply = (await sendAndWait(wtThread.id, 'Continue')).at(-2)!.text!;
+  assert.ok(wtReply.includes('retomada: sim'), wtReply);
+  assert.ok(
+    fs.existsSync(path.join(dataDir, 'shared', 'claude-projects', path.resolve(termProject).replace(/[^a-zA-Z0-9]/g, '-'), `${WT}.jsonl`)),
+    'sessão não foi copiada para a pasta do projeto',
+  );
 
   // continuar pela plataforma com uma conta conectada: a sessão é copiada para essa conta e retomada
   await call(`/api/threads/${ct.id}`, { method: 'PATCH', body: { settings: { ...ct.settings, accountId: acc.claudeToken.id } } });

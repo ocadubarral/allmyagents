@@ -151,6 +151,11 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
         </div>
       </div>
 
+      {project.exists === false && !offline && (
+        <div className="banner warning">
+          A pasta deste projeto não existe mais neste computador. Para continuar, abra o projeto e use “Mudar pasta”.
+        </div>
+      )}
       {offline && (
         <div className="banner warning">
           O computador “{host?.name}” está desligado ou sem internet. Você pode ler a conversa; para continuar, ligue-o.

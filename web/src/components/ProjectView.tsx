@@ -62,6 +62,14 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
       </TopBar>
 
       <div className="page">
+        {project.exists === false && (
+          <section className="card warning-card">
+            <strong>A pasta deste projeto não existe mais neste computador.</strong>
+            <p className="muted small">
+              Você pode ler as conversas. Para continuar trabalhando, use “Mudar pasta” e escolha onde o projeto está agora.
+            </p>
+          </section>
+        )}
         <section className="card">
           <h3>Padrões para novas conversas</h3>
           <p className="muted small">Cada conversa pode mudar isso depois. A última escolha feita numa conversa vira o padrão do projeto.</p>
