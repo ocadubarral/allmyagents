@@ -2,6 +2,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+declare const __AMA_VERSION__: string | undefined;
+/** versão do pacote do app (definida no empacotamento; "dev" ao rodar o código direto) */
+export const APP_VERSION = typeof __AMA_VERSION__ === 'string' ? __AMA_VERSION__ : 'dev';
+
 export const config = {
   port: Number(process.env.PORT ?? 4317),
   /** 0.0.0.0 para acessar de outros dispositivos na rede (protegido por senha). */

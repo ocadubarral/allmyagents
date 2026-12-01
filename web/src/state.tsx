@@ -15,6 +15,8 @@ export interface State {
   threads: Record<string, Thread>;
   accounts: Record<string, Account>;
   catalogs: Record<string, AgentCatalog[]>;
+  /** versão do app em cada computador */
+  versions: Record<string, string>;
   /** itens carregados por conversa (só das que foram abertas) */
   items: Record<string, ChatItem[]>;
   drafts: Record<string, string>;
@@ -54,6 +56,7 @@ function reducer(s: State, a: Action): State {
         threads: replaceHost(s.threads, a.hostId, a.data.threads),
         accounts: replaceHost(s.accounts, a.hostId, a.data.accounts),
         catalogs: { ...s.catalogs, [a.hostId]: a.data.catalogs },
+        versions: a.data.version ? { ...s.versions, [a.hostId]: a.data.version } : s.versions,
       };
     case 'connected':
       return { ...s, connected: a.value };
@@ -114,6 +117,7 @@ const initial: State = {
   threads: {},
   accounts: {},
   catalogs: {},
+  versions: {},
   items: {},
   drafts: {},
   loginOutput: {},

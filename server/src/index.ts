@@ -6,7 +6,7 @@ import http from 'node:http';
 import net from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { config } from './config.ts';
+import { APP_VERSION, config } from './config.ts';
 import { Auth, HttpError } from './auth.ts';
 import { newId, Store } from './store.ts';
 import { Bus, run } from './util.ts';
@@ -84,7 +84,7 @@ app.get('/api/auth/desktop', (req, res) => {
     res.status(401).send('Não autorizado.');
     return;
   }
-  auth.createSession(req, res);
+  auth.createSession(req, res, { desktop: true });
   res.redirect('/');
 });
 
@@ -190,6 +190,7 @@ app.post(
 app.get(
   '/api/bootstrap',
   h(async () => ({
+    version: APP_VERSION,
     projects: store.projects.map((p) => ({ ...p, exists: fs.existsSync(p.path) })),
     threads: store.threads,
     accounts: accounts.list(),

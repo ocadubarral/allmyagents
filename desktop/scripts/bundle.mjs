@@ -27,7 +27,10 @@ await build({
   // dependências opcionais do "ws"
   external: ['bufferutil', 'utf-8-validate'],
   // o servidor usa import.meta.url, que não existe em CJS
-  define: { 'import.meta.url': '__importMetaUrl' },
+  define: {
+    'import.meta.url': '__importMetaUrl',
+    __AMA_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.resolve(here, '../package.json'), 'utf8')).version),
+  },
   banner: { js: "const __importMetaUrl = require('url').pathToFileURL(__filename).href;" },
   logLevel: 'warning',
 });

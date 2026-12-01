@@ -1,9 +1,34 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { errMsg, hostApi } from '../api.ts';
 import { go, useAppState, type Route } from '../state.tsx';
 import { FolderIcon, GearIcon, HideIcon, newThread, platformLabel, PlusIcon, StatusDot, timeAgo } from './ui.tsx';
 import { NewProjectDialog } from './NewProjectDialog.tsx';
 import type { Host, Project, Thread } from '../../../shared/types.ts';
+
+/** Aviso discreto quando o app foi atualizado desde a última vez que esta tela foi aberta. */
+function UpdatedToast({ version }: { version?: string }) {
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!version || version === 'dev') return;
+    try {
+      const last = localStorage.getItem('ama.lastVersion');
+      localStorage.setItem('ama.lastVersion', version);
+      if (last && last !== version) {
+        setShown(version);
+        const t = setTimeout(() => setShown(null), 8000);
+        return () => clearTimeout(t);
+      }
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [version]);
+  if (!shown) return null;
+  return (
+    <div className="toast" role="status" onClick={() => setShown(null)}>
+      ✓ AllMyAgents atualizado para a versão {shown}
+    </div>
+  );
+}
 
 export function Sidebar({ route }: { route: Route }) {
   const { state } = useAppState();
@@ -29,6 +54,7 @@ export function Sidebar({ route }: { route: Route }) {
   const activeThread = route.name === 'thread' ? state.threads[route.id] : undefined;
   const activeProjectId = route.name === 'project' ? route.id : activeThread?.projectId;
   const multi = state.hosts.length > 1;
+  const version = state.versions[state.hosts.find((h) => h.local)?.id ?? 'local'] ?? Object.values(state.versions)[0];
   const noProjects = !Object.keys(state.projects).length;
 
   const hideProject = (p: Project) => {
@@ -130,8 +156,10 @@ export function Sidebar({ route }: { route: Route }) {
       <div className="sidebar-foot">
         <a className={`foot-link ${route.name === 'settings' ? 'active' : ''}`} href="#/settings">
           <GearIcon /> Contas e configurações
+          {version && <span className="version">v{version}</span>}
         </a>
       </div>
+      <UpdatedToast version={version} />
 
       {creating && (
         <NewProjectDialog

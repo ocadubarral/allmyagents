@@ -111,7 +111,18 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
         )}
 
         <section className="card">
-          <h3>Conversas recentes</h3>
+          <div className="card-head">
+            <h3>Conversas recentes</h3>
+            <button
+              className="link small"
+              onClick={() => {
+                sessionStorage.setItem('ama.focusFind', '1');
+                go('/settings');
+              }}
+            >
+              Não achou uma conversa?
+            </button>
+          </div>
           {recent.length === 0 && <p className="muted">Nenhuma conversa ainda. Abra um projeto e comece uma.</p>}
           <ul className="thread-cards">
             {recent.map((t) => (

@@ -15,6 +15,8 @@ interface StoredSession {
   createdAt: number;
   lastSeenAt: number;
   expiresAt: number;
+  /** sessão aberta pelo app desktop (uma por computador) */
+  desktop?: boolean;
 }
 
 interface AuthFile {
@@ -54,7 +56,9 @@ function deviceName(ua: string | undefined) {
             : /Linux/.test(ua)
               ? 'Linux'
               : 'Dispositivo';
-  const browser = /Edg\//.test(ua)
+  const browser = /Electron\//.test(ua)
+    ? 'App AllMyAgents'
+    : /Edg\//.test(ua)
     ? 'Edge'
     : /Chrome\//.test(ua)
       ? 'Chrome'
@@ -113,10 +117,13 @@ export class Auth {
     this.attempts.set(ip, { count, until: Date.now() + 60_000 });
   }
 
-  createSession(req: Request, res: Response) {
+  createSession(req: Request, res: Response, opts: { desktop?: boolean } = {}) {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
+    // o app desktop abre uma sessão nova a cada abertura: mantém só a mais recente
+    if (opts.desktop) this.data.sessions = this.data.sessions.filter((s) => !s.desktop);
     this.data.sessions.push({
+      desktop: opts.desktop,
       id: newId('dev_'),
       tokenHash: sha256(token),
       name: deviceName(req.headers['user-agent']),

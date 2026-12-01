@@ -1474,3 +1474,24 @@ html:has(.win-controls:hover) .sidebar-head .brand {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.foot-link .version {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--green) 50%, var(--border));
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}

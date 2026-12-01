@@ -420,6 +420,15 @@ interface Found {
 /** "Cadê a minha conversa?": procura nos arquivos deste computador e explica. */
 function FindConversation({ hostId }: { hostId: string }) {
   const [q, setQ] = useState('');
+  // veio do atalho "Não achou uma conversa?" da tela inicial
+  const inputRef = useCallback((el: HTMLInputElement | null) => {
+    if (!el || sessionStorage.getItem('ama.focusFind') !== '1') return;
+    sessionStorage.removeItem('ama.focusFind');
+    setTimeout(() => {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.focus();
+    }, 150);
+  }, []);
   const [results, setResults] = useState<Found[] | null>(null);
   const [busy, setBusy] = useState('');
 
@@ -444,7 +453,7 @@ function FindConversation({ hostId }: { hostId: string }) {
   return (
     <div className="find">
       <form className="row" onSubmit={search}>
-        <input placeholder="Não achou uma conversa? Digite parte do nome ou da pasta" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input ref={inputRef} placeholder="Não achou uma conversa? Digite parte do nome ou da pasta" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn small" disabled={q.trim().length < 2}>
           Procurar
         </button>

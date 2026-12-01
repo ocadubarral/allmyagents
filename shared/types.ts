@@ -131,6 +131,8 @@ export interface DeviceSession {
 }
 
 export interface Bootstrap {
+  /** versão do app (pacote em uso) */
+  version?: string;
   projects: Project[];
   threads: Thread[];
   accounts: Account[];
