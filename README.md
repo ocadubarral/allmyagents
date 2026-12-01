@@ -63,6 +63,14 @@ npm start
 - Na primeira vez, o Firewall do Windows pergunta se o Node pode aceitar conexões. Permita em **redes privadas** para acessar pelo celular na mesma rede.
 - Os comandos de login pelo terminal que a plataforma mostra já vêm no formato do PowerShell.
 
+### Instalar como app
+
+- **Iniciar com o Windows:** dê dois cliques em `instalar-atalhos.cmd`. Ele cria um atalho na área de trabalho e faz o servidor iniciar sozinho (minimizado) quando o Windows liga.
+- **App no PC:** abra `http://localhost:4317` no Chrome ou no Edge e clique no ícone de instalar na barra de endereço (ou menu ⋮ → *Transmitir, salvar e compartilhar* → *Instalar página como app*). Ele abre em janela própria, com ícone na barra de tarefas.
+- **App no celular:** abra o endereço da rede (`http://192.168.x.x:4317`). No **Android** (Chrome): menu ⋮ → *Adicionar à tela inicial*. No **iPhone** (Safari): botão Compartilhar → *Adicionar à Tela de Início*.
+
+O app é a interface; quem executa os agentes é o servidor no seu PC, que precisa estar ligado.
+
 ### macOS / Linux
 
 ```bash
