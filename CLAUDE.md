@@ -2,8 +2,8 @@
 
 ## Histórico de conversas — obrigatório
 
-- Antes de começar, **leia `historicoclaude.md`** para ter o contexto do que já foi pedido, decidido e feito.
-- **A cada pedido do usuário e a cada mudança feita**, atualize `historicoclaude.md`:
+- Antes de começar, **leia `historicochat.md`** para ter o contexto do que já foi pedido, decidido e feito.
+- **A cada pedido do usuário e a cada mudança feita**, atualize `historicochat.md`:
   - acrescente um item na "Linha do tempo" (o pedido, a decisão do usuário, o que foi feito);
   - atualize "Estado atual" (versão publicada, pendências);
   - inclua o arquivo no mesmo commit da mudança.

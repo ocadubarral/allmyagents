@@ -75,7 +75,8 @@
 
 ### 10. Este histórico
 - Usuário pediu este arquivo, atualizado a cada conversa, pedido e mudança, para ter contexto ao abrir o repositório em outro lugar.
-- **Feito:** `historicoclaude.md` + `CLAUDE.md` com a regra para as próximas sessões.
+- **Feito:** histórico + `CLAUDE.md` com a regra para as próximas sessões.
+- Usuário pediu para renomear o arquivo para `historicochat.md` (feito).
 
 ---
 
