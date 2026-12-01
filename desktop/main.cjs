@@ -13,6 +13,8 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { Updater } = require('./updater.cjs');
+const SHELL_VERSION = require('./package.json').shellVersion || 1;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -31,6 +33,10 @@ let server = null;
 let port = 0;
 let quitting = false;
 let restarts = 0;
+let serverDir = null;
+let serverStartedAt = 0;
+let updater = null;
+let updateLabel = '';
 
 // ---------------- ambiente ----------------
 
@@ -84,30 +90,48 @@ const localUrl = () => `http://127.0.0.1:${port}`;
 
 // ---------------- servidor ----------------
 
-function startServer(envPath) {
+let envPathCache = null;
+let log = null;
+function writeLog(msg) {
+  log?.write(`[${new Date().toISOString()}] ${msg}\n`);
+}
+
+function startServer(dir) {
   fs.mkdirSync(LOG_DIR, { recursive: true });
-  const log = fs.createWriteStream(path.join(LOG_DIR, 'server.log'), { flags: 'a' });
-  server = utilityProcess.fork(path.join(APP_DIR, 'server.cjs'), [], {
+  log ??= fs.createWriteStream(path.join(LOG_DIR, 'server.log'), { flags: 'a' });
+  serverDir = dir;
+  serverStartedAt = Date.now();
+  const version = updater ? updater.active().version : app.getVersion();
+  writeLog(`[app] iniciando servidor ${version} (${dir})`);
+  const proc = utilityProcess.fork(path.join(dir, 'server.cjs'), [], {
     serviceName: 'AllMyAgents',
     stdio: 'pipe',
     env: {
       ...process.env,
-      PATH: envPath,
+      PATH: envPathCache,
       PORT: String(port),
       HOST: '127.0.0.1',
       ALLMYAGENTS_DATA: DATA_DIR,
-      ALLMYAGENTS_WEB_DIST: path.join(APP_DIR, 'web'),
+      ALLMYAGENTS_WEB_DIST: path.join(dir, 'web'),
       ALLMYAGENTS_DESKTOP_TOKEN: desktopToken,
       // evita que o servidor ache que está dentro de outra sessão do Claude Code
       CLAUDECODE: '',
     },
   });
-  server.stdout?.on('data', (d) => log.write(d));
-  server.stderr?.on('data', (d) => log.write(d));
-  server.on('exit', (code) => {
-    log.write(`\n[app] servidor saiu com código ${code}\n`);
-    server = null;
-    if (quitting) return;
+  server = proc;
+  proc.stdout?.on('data', (d) => log.write(d));
+  proc.stderr?.on('data', (d) => log.write(d));
+  proc.on('exit', (code) => {
+    writeLog(`[app] servidor saiu com código ${code}`);
+    if (server === proc) server = null;
+    if (quitting || proc.replaced) return;
+    // versão baixada que não sobe: volta para a anterior
+    const active = updater?.active();
+    if (active && active.dir === dir && dir !== APP_DIR && code !== 3 && Date.now() - serverStartedAt < 20_000) {
+      updater.markBad(active.version);
+      startServer(updater.active().dir);
+      return;
+    }
     if (code === 3) {
       dialog.showErrorBox(
         'AllMyAgents já está rodando',
@@ -117,8 +141,29 @@ function startServer(envPath) {
       app.quit();
       return;
     }
-    if (restarts++ < 5) setTimeout(() => startServer(envPath), 2000);
+    if (restarts++ < 5) setTimeout(() => startServer(updater ? updater.active().dir : APP_DIR), 2000);
   });
+}
+
+/** Troca o servidor pelo de outro pacote (atualização) e recarrega a janela. */
+async function restartServer(dir) {
+  const old = server;
+  if (old) {
+    old.replaced = true;
+    await new Promise((resolve) => {
+      old.once('exit', resolve);
+      old.kill();
+      setTimeout(resolve, 5000);
+    });
+  }
+  startServer(dir);
+  if (!(await waitForServer())) throw new Error('o servidor novo não respondeu');
+  if (win && win.webContents.getURL().startsWith(localUrl())) win.webContents.reload();
+}
+
+async function serverBusy() {
+  const r = await fetch(`${localUrl()}/api/desktop/status`, { headers: { 'x-ama-desktop': desktopToken } });
+  return r.ok ? (await r.json()).busy : false;
 }
 
 async function waitForServer() {
@@ -233,6 +278,16 @@ function buildTrayMenu() {
           buildTrayMenu();
         },
       },
+      { type: 'separator' },
+      { label: `Versão ${updater ? updater.active().version : app.getVersion()}${updateLabel ? ` · ${updateLabel}` : ''}`, enabled: false },
+      {
+        label: 'Procurar atualizações',
+        enabled: !!updater,
+        click: async () => {
+          const msg = await updater.check();
+          dialog.showMessageBox({ type: 'info', message: 'AllMyAgents', detail: msg });
+        },
+      },
       { label: 'Ver registros', click: () => shell.openPath(LOG_DIR) },
       { type: 'separator' },
       {
@@ -272,7 +327,31 @@ app.whenReady().then(async () => {
   }
 
   port = await freePort(4317);
-  startServer(resolvePath());
+  envPathCache = resolvePath();
+
+  // atualizações automáticas (no app instalado, ou com ALLMYAGENTS_UPDATE_URL para testes)
+  if (app.isPackaged || process.env.ALLMYAGENTS_UPDATE_URL) {
+    updater = global.__amaUpdater = new Updater({
+      bundledDir: APP_DIR,
+      shellVersion: SHELL_VERSION,
+      log: writeLog,
+      isBusy: serverBusy,
+      restartServer,
+      quitForInstall: () => {
+        quitting = true;
+        server?.kill();
+        app.quit();
+      },
+      onState: ({ status, target }) => {
+        updateLabel =
+          status === 'downloading' ? `baixando ${target}…` : status === 'waiting' ? 'atualização aguardando os agentes terminarem' : status === 'updated' ? 'atualizado' : '';
+        if (tray) buildTrayMenu();
+      },
+    });
+    setTimeout(() => void updater.check(), Number(process.env.ALLMYAGENTS_UPDATE_DELAY_MS || 15_000));
+    setInterval(() => void updater.check(), 30 * 60_000);
+  }
+  startServer(updater ? updater.active().dir : APP_DIR);
 
   tray = new Tray(trayIcon());
   tray.setToolTip('AllMyAgents');

@@ -116,6 +116,17 @@ app.post(
   }),
 );
 
+// O app desktop pergunta se algum agente está trabalhando antes de aplicar uma atualização.
+app.get('/api/desktop/status', (req, res) => {
+  const token = String(req.headers['x-ama-desktop'] ?? '');
+  if (!config.desktopToken || token.length !== config.desktopToken.length ||
+      !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(config.desktopToken))) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  res.json({ busy: runner.busy });
+});
+
 app.use('/api', (req, res, next) => {
   // pedidos repassados pela nuvem já foram autenticados lá
   const internal = req.headers['x-ama-internal'];

@@ -1,7 +1,7 @@
 {
   "name": "allmyagents-desktop",
   "productName": "AllMyAgents",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "AllMyAgents: seus agentes de código (Claude Code, Codex) em um app.",
   "author": "AllMyAgents",
@@ -9,7 +9,8 @@
   "scripts": {
     "bundle": "node scripts/bundle.mjs",
     "start": "npm run bundle && electron .",
-    "dist": "npm run bundle && electron-builder --publish never"
+    "dist": "npm run bundle && electron-builder --publish never",
+    "payload": "node scripts/payload.mjs"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -26,6 +27,7 @@
     },
     "files": [
       "main.cjs",
+      "updater.cjs",
       "package.json",
       "app/**/*",
       "build/tray*.png"
@@ -39,7 +41,20 @@
       "category": "public.app-category.developer-tools",
       "identity": null,
       "target": [
-        { "target": "dmg", "arch": ["arm64", "x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ]
     },
     "dmg": {
@@ -47,7 +62,12 @@
     },
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
@@ -58,8 +78,11 @@
       "shortcutName": "AllMyAgents"
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "Development"
     }
-  }
+  },
+  "shellVersion": 1
 }

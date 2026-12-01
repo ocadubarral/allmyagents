@@ -22,6 +22,17 @@ Uma plataforma web para gerenciar todos os seus projetos com agentes de código 
 - **App desktop** (`desktop/`): instalador `.dmg` (Mac) e `.exe` (Windows). Roda o servidor por dentro, fica perto do relógio, inicia com o computador e entra sem senha local. Os instaladores são gerados pelo GitHub em **Actions → "Apps desktop" → Run workflow** e ficam na página **Releases** do repositório.
 - **Nuvem** (`relay/`): um Cloudflare Worker com Durable Object. Serve a interface, cuida do login e liga o navegador/celular aos seus computadores, mostrando os projetos de todos eles numa tela só.
 
+### Atualizações automáticas
+
+Cada mudança no código gera uma versão nova no GitHub (Actions → "Apps desktop" → Releases). O app instalado verifica ao abrir e a cada 30 minutos:
+
+- **Pacote do app** (servidor, telas, importador): baixado e aplicado em segundos, sem reinstalar, assim que nenhum agente estiver trabalhando. Se a versão nova não iniciar, o app volta sozinho para a anterior.
+- **App completo** (quando a parte Electron muda, o que é raro): baixado e reinstalado sozinho (Windows: instalador silencioso; Mac: troca o app e reabre).
+
+A versão em uso aparece no ícone do AllMyAgents perto do relógio, que também tem "Procurar atualizações". O repositório precisa ser **público** para o app conseguir baixar as atualizações.
+
+Para a nuvem também se atualizar sozinha, crie um token da Cloudflare (modelo "Edit Cloudflare Workers") e salve-o no GitHub em **Settings → Secrets and variables → Actions → New repository secret**, com o nome `CLOUDFLARE_API_TOKEN`.
+
 ### Publicar a sua nuvem (uma vez)
 
 No computador, na pasta do projeto (o comando abre o navegador para você entrar na Cloudflare):

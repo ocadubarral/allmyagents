@@ -1,17 +1,43 @@
-# Gera os instaladores do app desktop (Mac .dmg e Windows .exe) e publica numa Release.
-# Rode em: GitHub → Actions → "Apps desktop" → Run workflow.
+# Publica uma versão nova do AllMyAgents a cada mudança no código:
+# - pacote do app (servidor + interface) que os apps instalados baixam sozinhos (atualização sem reinstalar)
+# - instaladores completos (Mac .dmg/.zip, Windows .exe), usados por quem instala pela primeira vez
+#   e pela atualização completa quando a "casca" do app muda
+# - (opcional) a nuvem na Cloudflare, se o segredo CLOUDFLARE_API_TOKEN estiver configurado
 name: Apps desktop
 
 on:
-  workflow_dispatch:
   push:
-    tags: ['v*']
+    branches: [main, claude/clever-planck-p4qu2u]
+    paths:
+      - 'server/**'
+      - 'web/**'
+      - 'shared/**'
+      - 'desktop/**'
+      - 'relay/**'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        # 0.3 (do desktop/package.json) + número da execução = 0.3.<n>
+        run: echo "version=$(node -p "require('./desktop/package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -30,10 +56,14 @@ jobs:
       - name: Dependências do app
         working-directory: desktop
         run: npm ci --no-audit --no-fund
+      - name: Versão
+        working-directory: desktop
+        shell: bash
+        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
       - name: Desligar indexação do Spotlight (evita erro do hdiutil ao criar o .dmg)
         if: runner.os == 'macOS'
         run: sudo mdutil -a -i off
-      - name: Instalador
+      - name: Instaladores
         working-directory: desktop
         shell: bash
         run: npm run dist || (echo "Tentando de novo…" && sleep 10 && npm run dist)
@@ -44,11 +74,38 @@ jobs:
           name: AllMyAgents-${{ runner.os }}
           path: |
             desktop/release/*.dmg
+            desktop/release/*.zip
             desktop/release/*.exe
           if-no-files-found: error
 
+  payload:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Pacote do app
+        working-directory: desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+          npm run bundle
+          npm run payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AllMyAgents-payload
+          path: desktop/release/app-payload-*.json.gz
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [version, build, payload]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,15 +113,36 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publicar release
+      - name: Publicar versão
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          VERSION=$(node -p "require('./desktop/package.json').version")
-          TAG="v$VERSION"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "AllMyAgents $VERSION" \
-              --notes "Baixe o instalador do seu sistema: .dmg (Mac: arm64 = chip Apple, x64 = Intel) ou .exe (Windows)."
-          fi
+          (cd desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null)
+          node desktop/scripts/manifest.mjs dist "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}"
+          gh release create "v${VERSION}" dist/* --target "$GITHUB_SHA" --latest --title "AllMyAgents ${VERSION}" \
+            --notes "Quem já tem o app instalado recebe esta versão automaticamente. Para instalar pela primeira vez: .dmg (Mac: arm64 = chip Apple, x64 = Intel) ou .exe (Windows)."
+
+  relay:
+    # atualiza a nuvem na Cloudflare automaticamente, se o token estiver configurado nos segredos do repositório
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.CLOUDFLARE_API_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+      - name: Publicar a nuvem
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          cd relay && npx wrangler deploy
+      - name: Nuvem não configurada
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "Segredo CLOUDFLARE_API_TOKEN não configurado; a nuvem não foi atualizada automaticamente."
