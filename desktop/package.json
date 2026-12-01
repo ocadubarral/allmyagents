@@ -28,6 +28,7 @@
     "files": [
       "main.cjs",
       "updater.cjs",
+      "preload.cjs",
       "package.json",
       "app/**/*",
       "build/tray*.png"
@@ -74,5 +75,5 @@
       "category": "Development"
     }
   },
-  "shellVersion": 2
+  "shellVersion": 3
 }

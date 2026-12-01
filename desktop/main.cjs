@@ -6,7 +6,7 @@
  * - A janela abre a interface: a da nuvem, se este computador estiver conectado a ela
  *   (todos os seus computadores numa tela só), ou a local.
  */
-const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, nativeTheme, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, screen, shell, utilityProcess } = require('electron');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -195,11 +195,32 @@ async function loadUi() {
   await win.loadURL(`${localUrl()}/api/auth/desktop?token=${desktopToken}`);
 }
 
-function titleBarColors() {
-  return nativeTheme.shouldUseDarkColors
-    ? { color: '#0f1115', symbolColor: '#e8eaf0', height: 56 }
-    : { color: '#f7f7f9', symbolColor: '#16181d', height: 56 };
+/** Mac: botões de fechar/minimizar/ampliar escondidos; aparecem com o mouse no canto superior esquerdo. */
+function hoverTrafficLights(w) {
+  let visible = false;
+  w.setWindowButtonVisibility(false);
+  const timer = setInterval(() => {
+    if (w.isDestroyed()) return clearInterval(timer);
+    if (!w.isVisible() || w.isFullScreen()) return;
+    const p = screen.getCursorScreenPoint();
+    const b = w.getBounds();
+    const inside = p.x >= b.x && p.x <= b.x + 96 && p.y >= b.y && p.y <= b.y + 48;
+    if (inside !== visible) {
+      visible = inside;
+      w.setWindowButtonVisibility(inside);
+      w.webContents.send('ama:controls', inside);
+    }
+  }, 100);
 }
+
+// botões desenhados pela interface (Windows/Linux)
+ipcMain.on('ama:window', (e, action) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w) return;
+  if (action === 'minimize') w.minimize();
+  else if (action === 'maximize') (w.isMaximized() ? w.unmaximize() : w.maximize());
+  else if (action === 'close') w.close(); // fecha a janela; o app continua perto do relógio
+});
 
 function createWindow() {
   win = new BrowserWindow({
@@ -211,13 +232,14 @@ function createWindow() {
     backgroundColor: '#0f1115',
     show: false,
     autoHideMenuBar: true,
-    // sem a barra de título do sistema: a interface ocupa a janela toda
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } } : {}),
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarColors() } : {}),
-    webPreferences: { contextIsolation: true, sandbox: true },
+    // sem barra de título: no Mac os botões nativos aparecem só com o mouse no canto;
+    // no Windows/Linux a janela não tem moldura e a interface desenha os botões
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 } }
+      : { frame: false }),
+    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.cjs') },
   });
-  // Windows: os botões da janela acompanham o tema claro/escuro
-  if (process.platform === 'win32') nativeTheme.on('updated', () => win?.setTitleBarOverlay(titleBarColors()));
+  if (process.platform === 'darwin') hoverTrafficLights(win);
 
   // links externos (login do Claude/ChatGPT, GitHub…) abrem no navegador padrão
   win.webContents.setWindowOpenHandler(({ url }) => {
