@@ -81,7 +81,7 @@ const samePath = (a: string, b: string) =>
 const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
 
 /** muda quando as regras de importação mudam: força reler todos os arquivos uma vez */
-const RULES_VERSION = 5;
+const RULES_VERSION = 6;
 
 /**
  * De onde a sessão do Claude Code veio. Conversas de pessoas: terminal (cli), VS Code,
@@ -200,10 +200,76 @@ export class Importer {
       : path.join(this.codexHome, 'sessions');
   }
 
+  /** Pasta de dados do app Claude Desktop (Cowork e Code guardam conversas lá dentro). */
+  readonly claudeDesktopDir = path.resolve(
+    process.env.ALLMYAGENTS_CLAUDE_DESKTOP_DIR ??
+      (process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude')
+        : process.platform === 'win32'
+          ? path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude')
+          : path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'Claude')),
+  );
+  private discovered: string[] = [];
+  private discoveredAt = 0;
+
+  /**
+   * Procura, dentro da pasta do Claude Desktop, as pastas "projects" onde o Claude grava
+   * conversas (ex.: local-agent-mode-sessions/<conta>/<org>/…/projects). Refeito a cada 5 min.
+   */
+  private discoverDesktopRoots(): string[] {
+    if (Date.now() - this.discoveredAt < 5 * 60_000) return this.discovered;
+    const SKIP = new Set([
+      'Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GrShaderCache', 'ShaderCache',
+      'IndexedDB', 'Local Storage', 'Session Storage', 'WebStorage', 'blob_storage', 'Crashpad', 'Service Worker',
+      'node_modules', 'vm_bundles', 'claude-code-vm', 'plugin-cache', 'skills-plugin', 'cowork_plugins', 'remote_cowork_plugins',
+      'rpm', 'logs', 'Partitions', 'Dictionaries', '.git',
+    ]);
+    const found: string[] = [];
+    let visited = 0;
+    const hasTranscripts = (dir: string) => {
+      try {
+        return fs.readdirSync(dir, { withFileTypes: true }).some((e) => {
+          if (!e.isDirectory()) return false;
+          try {
+            return fs.readdirSync(path.join(dir, e.name)).some((f) => f.endsWith('.jsonl'));
+          } catch {
+            return false;
+          }
+        });
+      } catch {
+        return false;
+      }
+    };
+    const walk = (dir: string, depth: number) => {
+      if (depth > 8 || visited > 20_000) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        if (!e.isDirectory() || SKIP.has(e.name)) continue;
+        visited++;
+        const p = path.join(dir, e.name);
+        if (e.name === 'projects' && hasTranscripts(p)) found.push(p);
+        else walk(p, depth + 1);
+      }
+    };
+    walk(this.claudeDesktopDir, 0);
+    this.discovered = found;
+    this.discoveredAt = Date.now();
+    return found;
+  }
+
   sources(): Source[] {
     const list: Source[] = [
       { agent: 'claude', root: path.join(this.claudeHome, 'projects'), accountId: this.systemAccount('claude') },
       { agent: 'codex', root: path.join(this.codexHome, 'sessions'), accountId: this.systemAccount('codex') },
+      // conversas do Claude Desktop (Cowork, Code) guardadas fora do ~/.claude
+      ...this.discoverDesktopRoots()
+        .filter((root) => !samePath(root, path.join(this.claudeHome, 'projects')))
+        .map((root) => ({ agent: 'claude' as const, root, accountId: this.systemAccount('claude') })),
     ];
     const claudeManaged = this.managed('claude')[0];
     if (claudeManaged) list.push({ agent: 'claude', root: this.store.sharedDir('claude-projects'), accountId: claudeManaged.id });

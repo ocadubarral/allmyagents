@@ -20,6 +20,8 @@ const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-proj-'));
 // "~/.claude" e "~/.codex" falsos, com sessões criadas fora da plataforma
 const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-claudehome-'));
 const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-codexhome-'));
+// pasta de dados do app Claude Desktop (Cowork guarda conversas lá dentro)
+const desktopHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-claudedesktop-'));
 const termProject = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-term-'));
 const codexProject = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-codexproj-'));
 const CLAUDE_SESSION = '11111111-2222-4333-8444-555555555555';
@@ -29,6 +31,20 @@ const claudeSessionFile = path.join(claudeSessionDir, `${CLAUDE_SESSION}.jsonl`)
 const jl = (...lines: unknown[]) => lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
 
 function writeFixtures() {
+  // conversa do Cowork (Claude Desktop), com o título que o Claude gerou, e um cache que deve ser ignorado
+  const cowork = path.join(desktopHome, 'local-agent-mode-sessions', 'conta1', 'org1', 'local_abc', '.claude', 'projects', '-sessions-zap');
+  fs.mkdirSync(cowork, { recursive: true });
+  fs.writeFileSync(
+    path.join(cowork, 'aaaa1111-2222-4333-8444-555555555555.jsonl'),
+    jl(
+      { type: 'user', cwd: '/sessions/zap/mnt/outputs', entrypoint: 'local-agent', uuid: 'z1', timestamp: '2026-11-20T10:00:00Z', message: { role: 'user', content: 'quero criar um app de mensagens parecido com o whatsapp' } },
+      { type: 'assistant', cwd: '/sessions/zap/mnt/outputs', uuid: 'z2', timestamp: '2026-11-20T10:00:10Z', message: { content: [{ type: 'text', text: 'Vamos começar.' }] } },
+      { type: 'ai-title', aiTitle: 'App WhatsApp' },
+    ),
+  );
+  fs.mkdirSync(path.join(desktopHome, 'Code Cache', 'projects', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(desktopHome, 'Code Cache', 'projects', 'x', 'lixo.jsonl'), '{}\n');
+
   fs.mkdirSync(claudeSessionDir, { recursive: true });
   const base = { cwd: termProject, sessionId: CLAUDE_SESSION, isSidechain: false };
   fs.writeFileSync(
@@ -135,6 +151,7 @@ before(async () => {
       CODEX_BIN: path.join(here, 'fakes/codex.mjs'),
       ALLMYAGENTS_CLAUDE_HOME: claudeHome,
       ALLMYAGENTS_IMPORT_ALLOW_TMP: '1', // os projetos de teste ficam em /tmp
+      ALLMYAGENTS_CLAUDE_DESKTOP_DIR: desktopHome,
       ALLMYAGENTS_CODEX_HOME: codexHome,
       // credencial "do servidor" que NÃO pode vazar para contas isoladas
       CLAUDE_CODE_OAUTH_TOKEN: 'token-do-servidor',
@@ -159,7 +176,7 @@ after(() => {
   ws?.close();
   server?.kill();
   fs.rmSync(dataDir, { recursive: true, force: true });
-  for (const d of [projectDir, claudeHome, codexHome, termProject, codexProject]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [projectDir, claudeHome, codexHome, desktopHome, termProject, codexProject]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test('autenticação: primeiro acesso, login e proteção das rotas', async () => {
@@ -326,6 +343,15 @@ test('importação automática de projetos e conversas criados fora da plataform
   assert.ok(forced.threadId, 'trazer mesmo assim não trouxe');
   assert.equal((await call<any[]>('/api/import/search?q=scheduled')).data.find((f) => f.sessionId === one.sessionId).status, 'importada');
   await call(`/api/threads/${forced.threadId}`, { method: 'DELETE' });
+
+  // conversa do Cowork guardada na pasta do Claude Desktop: encontrada e importada com o título certo
+  const zap = (await call<any[]>('/api/import/search?q=app%20whatsapp')).data;
+  assert.equal(zap.length, 1, JSON.stringify(zap));
+  assert.equal(zap[0].status, 'importada');
+  data = (await call<Bootstrap>('/api/bootstrap')).data;
+  assert.ok(data.threads.some((t) => t.title === 'App WhatsApp'), 'conversa do Cowork não apareceu');
+  const srcs = (await call('/api/import/status')).data.sources.map((x: any) => x.path);
+  assert.ok(srcs.some((p: string) => p.includes('local-agent-mode-sessions')) && !srcs.some((p: string) => p.includes('Code Cache')), JSON.stringify(srcs));
 
   // varrer de novo não duplica nada
   await call('/api/import/scan', { body: {} });
