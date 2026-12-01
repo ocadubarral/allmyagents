@@ -4,11 +4,13 @@ import { NewProjectDialog } from './NewProjectDialog.tsx';
 import { AgentBadge, StatusDot, timeAgo, TopBar } from './ui.tsx';
 
 export function HomeView({ onMenu }: { onMenu: () => void }) {
-  const { state } = useAppState();
+  const { state, cloud } = useAppState();
   const [creating, setCreating] = useState(false);
   const projects = Object.values(state.projects);
   const accounts = Object.values(state.accounts);
-  const installed = state.catalogs.filter((c) => c.available);
+  const installed = Object.values(state.catalogs)
+    .flat()
+    .filter((c, i, all) => c.available && all.findIndex((x) => x.agent === c.agent && x.available) === i);
   const recent = useMemo(
     () => Object.values(state.threads).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10),
     [state.threads],
@@ -54,7 +56,23 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
         <span className="title-btn">Início</span>
       </TopBar>
       <div className="page">
-        {steps.some((s) => !s.done) && (
+        {cloud && state.hosts.length === 0 && (
+          <section className="card">
+            <h3>Conecte seu primeiro computador</h3>
+            <p className="muted small">
+              Os agentes rodam nos seus computadores, onde está o código. Instale o app AllMyAgents no Mac ou no Windows e, nele, vá em{' '}
+              <strong>Contas e configurações → Nuvem</strong> e conecte com este endereço e a sua senha:
+            </p>
+            <p className="mono small">{location.origin}</p>
+          </section>
+        )}
+        {cloud && state.hosts.length > 0 && !state.hosts.some((h) => h.online) && (
+          <section className="card">
+            <h3>Nenhum computador online</h3>
+            <p className="muted small">Ligue um dos seus computadores com o app AllMyAgents aberto para continuar as conversas.</p>
+          </section>
+        )}
+        {!(cloud && state.hosts.length === 0) && steps.some((s) => !s.done) && (
           <section className="card">
             <h3>Primeiros passos</h3>
             <ol className="steps">

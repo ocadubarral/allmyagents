@@ -1265,3 +1265,32 @@ textarea:focus {
   font-size: 12.5px;
   padding: 3px 8px !important;
 }
+
+/* ---------- vários computadores ---------- */
+.host-group + .host-group {
+  margin-top: 10px;
+}
+.host-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 8px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.host-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conn.idle {
+  background: var(--border);
+}
+.project.offline {
+  opacity: 0.55;
+}

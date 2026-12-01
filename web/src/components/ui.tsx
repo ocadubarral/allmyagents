@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { api } from '../api.ts';
+import { hostApi } from '../api.ts';
 import { go } from '../state.tsx';
 import type { AgentKind, Thread, ThreadStatus } from '../../../shared/types.ts';
 
@@ -50,6 +50,10 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
+export function platformLabel(p?: string) {
+  return p === 'darwin' ? 'Mac' : p === 'win32' ? 'Windows' : p === 'linux' ? 'Linux' : '';
+}
+
 export function timeAgo(ts: number) {
   const s = Math.round((Date.now() - ts) / 1000);
   if (s < 60) return 'agora';
@@ -61,8 +65,8 @@ export function timeAgo(ts: number) {
   return d < 30 ? `${d} d` : new Date(ts).toLocaleDateString('pt-BR');
 }
 
-export async function newThread(projectId: string) {
-  const t = await api<Thread>('/api/threads', { body: { projectId } });
+export async function newThread(project: { id: string; hostId?: string }) {
+  const t = await hostApi<Thread>(project.hostId, '/api/threads', { body: { projectId: project.id } });
   go(`/t/${t.id}`);
   return t;
 }

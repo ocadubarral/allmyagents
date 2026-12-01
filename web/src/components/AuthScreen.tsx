@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, errMsg } from '../api.ts';
 
-export function AuthScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone: () => void }) {
+export function AuthScreen({ needsSetup, cloud, onDone }: { needsSetup: boolean; cloud?: boolean; onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -29,7 +29,9 @@ export function AuthScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone
         <h1>AllMyAgents</h1>
         <p className="muted">
           {needsSetup
-            ? 'Primeiro acesso: crie a senha que protege a plataforma. Você vai usá-la em todos os seus dispositivos.'
+            ? cloud
+              ? 'Primeiro acesso à sua nuvem: crie a senha. Você vai usá-la aqui, no celular e para conectar os apps do Mac e do Windows.'
+              : 'Primeiro acesso: crie a senha que protege a plataforma. Você vai usá-la em todos os seus dispositivos.'
             : 'Entre com sua senha.'}
         </p>
         <input

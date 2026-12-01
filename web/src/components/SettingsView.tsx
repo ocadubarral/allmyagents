@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, errMsg } from '../api.ts';
-import { useAppState } from '../state.tsx';
-import { AgentBadge, timeAgo, TopBar } from './ui.tsx';
-import type { Account, AccountMethod, AgentKind, DeviceSession, ImportStatus } from '../../../shared/types.ts';
+import { api, errMsg, hostApi } from '../api.ts';
+import { useAppState, useCatalogs } from '../state.tsx';
+import { AgentBadge, platformLabel, timeAgo, TopBar } from './ui.tsx';
+import type { Account, AccountMethod, AgentKind, DeviceSession, Host, ImportStatus, RelayStatus } from '../../../shared/types.ts';
 
 const METHOD_INFO: Record<AgentKind, { method: AccountMethod; title: string; help: ReactNode; secret?: string }[]> = {
   claude: [
@@ -67,8 +67,10 @@ const METHOD_LABEL: Record<AccountMethod, string> = {
 };
 
 export function SettingsView({ onMenu }: { onMenu: () => void }) {
-  const { state } = useAppState();
+  const { state, cloud } = useAppState();
   const accounts = Object.values(state.accounts).sort((a, b) => a.createdAt - b.createdAt);
+  const multi = state.hosts.length > 1;
+  const online = state.hosts.filter((h) => h.online);
   const [adding, setAdding] = useState(accounts.length === 0);
 
   return (
@@ -91,15 +93,33 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
           </p>
           {adding && <AddAccount onDone={() => setAdding(false)} />}
           <div className="account-list">
-            {accounts.map((a) => (
-              <AccountCard key={a.id} account={a} />
-            ))}
+            {multi
+              ? state.hosts.map((h) => {
+                  const list = accounts.filter((a) => a.hostId === h.id);
+                  return list.length ? (
+                    <div key={h.id} className="account-group">
+                      <div className="host-head">
+                        <span className={`conn ${h.online ? 'on' : 'idle'}`} />
+                        <span className="host-name">{h.name}</span>
+                      </div>
+                      {list.map((a) => (
+                        <AccountCard key={a.id} account={a} offline={!h.online} />
+                      ))}
+                    </div>
+                  ) : null;
+                })
+              : accounts.map((a) => <AccountCard key={a.id} account={a} />)}
             {accounts.length === 0 && !adding && <p className="muted">Nenhuma conta conectada.</p>}
           </div>
         </section>
 
-        <ImportSection />
-        <AgentsSection />
+        <ComputersSection cloud={cloud} />
+        {online.map((h) => (
+          <ImportSection key={`imp-${h.id}`} host={h} multi={multi} />
+        ))}
+        {online.map((h) => (
+          <AgentsSection key={`ag-${h.id}`} host={h} multi={multi} />
+        ))}
         <DevicesSection />
         <SecuritySection />
       </div>
@@ -108,7 +128,9 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
 }
 
 function AddAccount({ onDone }: { onDone: () => void }) {
-  const { dispatch } = useAppState();
+  const { state, dispatch } = useAppState();
+  const onlineHosts = state.hosts.filter((h) => h.online);
+  const [hostId, setHostId] = useState(onlineHosts[0]?.id ?? 'local');
   const [agent, setAgent] = useState<AgentKind>('claude');
   const [method, setMethod] = useState<AccountMethod>('login');
   const [name, setName] = useState('');
@@ -127,10 +149,10 @@ function AddAccount({ onDone }: { onDone: () => void }) {
     setError('');
     setBusy(true);
     try {
-      const acc = await api<Account>('/api/accounts', { body: { agent, method: info.method, name, secret } });
+      const acc = await hostApi<Account>(hostId, '/api/accounts', { body: { agent, method: info.method, name, secret } });
       if (acc.method === 'device' || acc.method === 'login') {
         dispatch({ type: 'login.start', accountId: acc.id });
-        await api(`/api/accounts/${acc.id}/login`, { body: {} });
+        await hostApi(hostId, `/api/accounts/${acc.id}/login`, { body: {} });
       }
       onDone();
     } catch (err) {
@@ -142,6 +164,19 @@ function AddAccount({ onDone }: { onDone: () => void }) {
 
   return (
     <form className="form add-account" onSubmit={submit}>
+      {onlineHosts.length > 1 && (
+        <label>
+          Em qual computador?
+          <select value={hostId} onChange={(e) => setHostId(e.target.value)}>
+            {onlineHosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+          <span className="muted tiny">Cada computador tem as próprias contas, porque é nele que o agente roda.</span>
+        </label>
+      )}
       <div className="segmented">
         <button type="button" className={agent === 'claude' ? 'on' : ''} onClick={() => pickAgent('claude')}>
           Claude Code
@@ -235,7 +270,7 @@ function Linkify({ text }: { text: string }) {
   );
 }
 
-function AccountCard({ account }: { account: Account }) {
+function AccountCard({ account, offline }: { account: Account; offline?: boolean }) {
   const { state, dispatch } = useAppState();
   const [busy, setBusy] = useState('');
   const login = state.loginOutput[account.id];
@@ -253,28 +288,28 @@ function AccountCard({ account }: { account: Account }) {
 
   const rename = () => {
     const name = prompt('Nome da conta:', account.name);
-    if (name?.trim()) void act('rename', () => api(`/api/accounts/${account.id}`, { method: 'PATCH', body: { name } }));
+    if (name?.trim()) void act('rename', () => hostApi(account.hostId, `/api/accounts/${account.id}`, { method: 'PATCH', body: { name } }));
   };
   const updateSecret = () => {
     const secret = prompt(account.method === 'token' ? 'Novo token:' : 'Nova chave de API:');
-    if (secret?.trim()) void act('secret', () => api(`/api/accounts/${account.id}`, { method: 'PATCH', body: { secret } }));
+    if (secret?.trim()) void act('secret', () => hostApi(account.hostId, `/api/accounts/${account.id}`, { method: 'PATCH', body: { secret } }));
   };
   const remove = () => {
     if (!confirm(`Remover a conta "${account.name}"? As conversas que a usam passam para o login da máquina.`)) return;
-    void act('remove', () => api(`/api/accounts/${account.id}`, { method: 'DELETE' }));
+    void act('remove', () => hostApi(account.hostId, `/api/accounts/${account.id}`, { method: 'DELETE' }));
   };
   const startLogin = () =>
     act('login', async () => {
       dispatch({ type: 'login.start', accountId: account.id });
-      await api(`/api/accounts/${account.id}/login`, { body: {} });
+      await hostApi(account.hostId, `/api/accounts/${account.id}/login`, { body: {} });
     });
   const [code, setCode] = useState('');
   const sendCode = () =>
     act('code', async () => {
-      await api(`/api/accounts/${account.id}/login-code`, { body: { code } });
+      await hostApi(account.hostId, `/api/accounts/${account.id}/login-code`, { body: { code } });
       setCode('');
     });
-  const canLogin = account.method === 'login' || account.method === 'device';
+  const canLogin = (account.method === 'login' || account.method === 'device') && !offline;
 
   const st = account.status;
   return (
@@ -330,7 +365,7 @@ function AccountCard({ account }: { account: Account }) {
           {login.running ? (
             <div className="row">
               <span className="spinner" /> <span className="small">Aguardando você concluir o login…</span>
-              <button className="btn small" onClick={() => api(`/api/accounts/${account.id}/cancel-login`, { body: {} })}>
+              <button className="btn small" onClick={() => hostApi(account.hostId, `/api/accounts/${account.id}/cancel-login`, { body: {} })}>
                 Cancelar
               </button>
             </div>
@@ -351,7 +386,7 @@ function AccountCard({ account }: { account: Account }) {
       )}
 
       <div className="row wrap">
-        <button className="btn small" disabled={!!busy} onClick={() => act('check', () => api(`/api/accounts/${account.id}/check`, { body: {} }))}>
+        <button className="btn small" disabled={!!busy} onClick={() => act('check', () => hostApi(account.hostId, `/api/accounts/${account.id}/check`, { body: {} }))}>
           {busy === 'check' ? 'Verificando…' : 'Verificar'}
         </button>
         {canLogin && (
@@ -372,10 +407,10 @@ function AccountCard({ account }: { account: Account }) {
   );
 }
 
-function ImportSection() {
+function ImportSection({ host, multi }: { host: Host; multi: boolean }) {
   const [st, setSt] = useState<ImportStatus | null>(null);
   const [busy, setBusy] = useState('');
-  const load = useCallback(() => api<ImportStatus>('/api/import/status').then(setSt).catch(() => {}), []);
+  const load = useCallback(() => hostApi<ImportStatus>(host.id, '/api/import/status').then(setSt).catch(() => {}), [host.id]);
   useEffect(() => {
     void load();
     const t = setInterval(load, 20_000);
@@ -385,7 +420,7 @@ function ImportSection() {
   const run = async (label: string, path: string) => {
     setBusy(label);
     try {
-      setSt(await api<ImportStatus>(path, { body: {} }));
+      setSt(await hostApi<ImportStatus>(host.id, path, { body: {} }));
     } catch (e) {
       alert(errMsg(e));
     } finally {
@@ -398,7 +433,7 @@ function ImportSection() {
   return (
     <section className="card">
       <div className="card-head">
-        <h3>Importação automática</h3>
+        <h3>Importação automática{multi ? ` · ${host.name}` : ''}</h3>
         <button className="btn small" disabled={!!busy || !st.enabled} onClick={() => run('scan', '/api/import/scan')}>
           {busy === 'scan' ? 'Verificando…' : 'Verificar agora'}
         </button>
@@ -438,24 +473,148 @@ function ImportSection() {
   );
 }
 
-function AgentsSection() {
+const DEFAULT_RELAY = (import.meta.env.VITE_DEFAULT_RELAY as string | undefined) ?? '';
+
+function ComputersSection({ cloud }: { cloud: boolean }) {
   const { state } = useAppState();
+  if (!cloud) return <RelaySection />;
+  const rename = (h: Host) => {
+    const name = prompt('Nome do computador:', h.name);
+    if (name?.trim()) void api(`/api/hosts/${h.id}`, { method: 'PATCH', body: { name } }).catch((e) => alert(errMsg(e)));
+  };
+  const remove = (h: Host) => {
+    if (!confirm(`Remover "${h.name}" da nuvem? O app nesse computador vai precisar ser conectado de novo.`)) return;
+    void api(`/api/hosts/${h.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
+  };
+  return (
+    <section className="card">
+      <h3>Computadores</h3>
+      <p className="muted small">
+        Cada computador roda os agentes nos projetos dele. Para adicionar outro, instale o app AllMyAgents nele e conecte com este
+        endereço e a sua senha:
+      </p>
+      <CopyField value={location.origin} />
+      <ul className="device-list">
+        {state.hosts.map((h) => (
+          <li key={h.id}>
+            <span>
+              <span className={`conn ${h.online ? 'on' : 'idle'}`} /> {h.name}{' '}
+              <span className="muted small">{platformLabel(h.platform)}</span>
+            </span>
+            <span className="muted small">{h.online ? 'online' : h.lastSeenAt ? `visto ${timeAgo(h.lastSeenAt)}` : 'offline'}</span>
+            <button className="btn small" onClick={() => rename(h)}>
+              Renomear
+            </button>
+            <button className="btn small danger" onClick={() => remove(h)}>
+              Remover
+            </button>
+          </li>
+        ))}
+        {state.hosts.length === 0 && <li className="muted small">Nenhum computador conectado ainda.</li>}
+      </ul>
+    </section>
+  );
+}
+
+/** Na interface local (app desktop / servidor local): conectar este computador à nuvem. */
+function RelaySection() {
+  const [st, setSt] = useState<RelayStatus | null>(null);
+  const [url, setUrl] = useState(DEFAULT_RELAY);
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(() => hostApi<RelayStatus>('local', '/api/relay').then(setSt).catch(() => {}), []);
+  useEffect(() => {
+    void load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const connect = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      setSt(await hostApi<RelayStatus>('local', '/api/relay/connect', { body: { url, password, name } }));
+      setPassword('');
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disconnect = async () => {
+    if (!confirm('Desconectar este computador da nuvem?')) return;
+    setSt(await hostApi<RelayStatus>('local', '/api/relay/disconnect', { body: {} }));
+  };
+
+  if (!st) return null;
+  return (
+    <section className="card">
+      <h3>Nuvem</h3>
+      {st.configured ? (
+        <>
+          <p className="small">
+            <span className={`conn ${st.connected ? 'on' : 'off'}`} /> {st.connected ? 'Conectado' : 'Reconectando'} a{' '}
+            <a href={st.url} target="_blank" rel="noreferrer">
+              {st.url}
+            </a>{' '}
+            como <strong>{st.name}</strong>.
+          </p>
+          {st.error && <div className="form-error">{st.error}</div>}
+          <p className="muted small">Abra esse endereço em qualquer dispositivo para ver os projetos de todos os seus computadores.</p>
+          <button className="btn small danger" onClick={disconnect}>
+            Desconectar da nuvem
+          </button>
+        </>
+      ) : (
+        <form className="form" onSubmit={connect}>
+          <p className="muted small">
+            Conecte este computador à sua nuvem para acessar os projetos dele de qualquer lugar, junto com os seus outros computadores.
+          </p>
+          <label>
+            Endereço da nuvem
+            <input className="mono" placeholder="https://allmyagents.seu-usuario.workers.dev" value={url} onChange={(e) => setUrl(e.target.value)} />
+          </label>
+          <label>
+            Senha da nuvem
+            <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+          <label>
+            Nome deste computador (opcional)
+            <input placeholder="Ex.: MacBook, PC do escritório" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          {(error || st.error) && <div className="form-error">{error || st.error}</div>}
+          <div className="form-actions">
+            <button className="btn primary" disabled={busy || !url || !password}>
+              {busy ? 'Conectando…' : 'Conectar à nuvem'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function AgentsSection({ host, multi }: { host: Host; multi: boolean }) {
+  const catalogs = useCatalogs(host.id);
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     setBusy(true);
-    await api('/api/catalog?refresh=1').catch((e) => alert(errMsg(e)));
+    await hostApi(host.id, '/api/catalog?refresh=1').catch((e) => alert(errMsg(e)));
     setBusy(false);
   };
   return (
     <section className="card">
       <div className="card-head">
-        <h3>Agentes no servidor</h3>
+        <h3>Agentes instalados{multi ? ` · ${host.name}` : ''}</h3>
         <button className="btn small" onClick={refresh} disabled={busy}>
           {busy ? 'Verificando…' : 'Verificar de novo'}
         </button>
       </div>
       <ul className="agent-list">
-        {state.catalogs.map((c) => (
+        {catalogs.map((c) => (
           <li key={c.agent}>
             <AgentBadge agent={c.agent} />
             <span className={`pill ${c.available ? 'ok' : 'bad'}`}>{c.available ? 'Instalado' : 'Não encontrado'}</span>

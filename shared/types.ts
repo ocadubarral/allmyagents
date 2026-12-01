@@ -22,6 +22,8 @@ export interface AccountStatus {
 }
 
 export interface Account {
+  /** computador ao qual pertence (preenchido pela interface) */
+  hostId?: string;
   id: string;
   name: string;
   agent: AgentKind;
@@ -44,6 +46,8 @@ export interface ThreadSettings {
 }
 
 export interface Project {
+  /** computador ao qual pertence (preenchido pela interface) */
+  hostId?: string;
   id: string;
   name: string;
   path: string;
@@ -55,6 +59,8 @@ export interface Project {
 export type ThreadStatus = 'idle' | 'running' | 'error';
 
 export interface Thread {
+  /** computador ao qual pertence (preenchido pela interface) */
+  hostId?: string;
   id: string;
   projectId: string;
   title: string;
@@ -136,12 +142,38 @@ export type ServerEvent =
   | { type: 'thread.delete'; id: string }
   | { type: 'item.upsert'; item: ChatItem }
   | { type: 'items.replace'; threadId: string; items: ChatItem[] }
+  | { type: 'items.stale'; threadId: string }
   | { type: 'draft'; threadId: string; text: string }
   | { type: 'account.upsert'; account: Account }
   | { type: 'account.delete'; id: string }
   | { type: 'login.output'; accountId: string; line: string }
   | { type: 'login.done'; accountId: string; ok: boolean }
   | { type: 'catalog'; catalogs: AgentCatalog[] };
+
+/** Um computador que roda os agentes (o próprio servidor local ou um conectado à nuvem). */
+export interface Host {
+  id: string;
+  name: string;
+  platform?: string;
+  version?: string;
+  online: boolean;
+  /** a interface está sendo servida por este próprio computador */
+  local?: boolean;
+  lastSeenAt?: number;
+}
+
+/** O que a interface recebe pelo WebSocket (do servidor local ou da nuvem). */
+export type ClientMessage = { type: 'host.event'; hostId: string; event: ServerEvent } | { type: 'hosts'; hosts: Host[] };
+
+/** Conexão deste computador com o servidor na nuvem. */
+export interface RelayStatus {
+  configured: boolean;
+  connected: boolean;
+  url?: string;
+  hostId?: string;
+  name?: string;
+  error?: string;
+}
 
 export interface ImportStatus {
   enabled: boolean;

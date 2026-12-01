@@ -1,14 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
-import { api } from './api.ts';
-import type { Account, AgentCatalog, Bootstrap, ChatItem, Project, ServerEvent, Thread } from '../../shared/types.ts';
+import { api, hostApi } from './api.ts';
+import type { Account, AgentCatalog, Bootstrap, ChatItem, ClientMessage, Host, Project, ServerEvent, Thread } from '../../shared/types.ts';
 
+/**
+ * Estado da interface. Ela pode estar falando com um computador só (servidor local / app desktop)
+ * ou com a nuvem, que reúne vários computadores. Cada projeto, conversa e conta carrega o
+ * `hostId` do computador a que pertence.
+ */
 export interface State {
   ready: boolean;
   connected: boolean;
+  hosts: Host[];
   projects: Record<string, Project>;
   threads: Record<string, Thread>;
   accounts: Record<string, Account>;
-  catalogs: AgentCatalog[];
+  catalogs: Record<string, AgentCatalog[]>;
   /** itens carregados por conversa (só das que foram abertas) */
   items: Record<string, ChatItem[]>;
   drafts: Record<string, string>;
@@ -16,29 +22,38 @@ export interface State {
 }
 
 type Action =
-  | { type: 'bootstrap'; data: Bootstrap }
+  | { type: 'hosts'; hosts: Host[] }
+  | { type: 'bootstrap'; hostId: string; data: Bootstrap }
   | { type: 'connected'; value: boolean }
   | { type: 'items'; threadId: string; items: ChatItem[] }
   | { type: 'login.start'; accountId: string }
-  | { type: 'event'; event: ServerEvent };
+  | { type: 'event'; hostId: string; event: ServerEvent };
 
-const byId = <T extends { id: string }>(list: T[]) => Object.fromEntries(list.map((x) => [x.id, x]));
+const tag = <T extends object>(x: T, hostId: string) => ({ ...x, hostId });
 const without = <T,>(rec: Record<string, T>, id: string) => {
   const next = { ...rec };
   delete next[id];
   return next;
 };
+/** troca todos os registros de um computador pelos novos */
+function replaceHost<T extends { id: string; hostId?: string }>(rec: Record<string, T>, hostId: string, list: T[]) {
+  const next = Object.fromEntries(Object.entries(rec).filter(([, v]) => v.hostId !== hostId));
+  for (const x of list) next[x.id] = tag(x, hostId);
+  return next;
+}
 
 function reducer(s: State, a: Action): State {
   switch (a.type) {
+    case 'hosts':
+      return { ...s, hosts: a.hosts, ready: s.ready || a.hosts.every((h) => !h.online) };
     case 'bootstrap':
       return {
         ...s,
         ready: true,
-        projects: byId(a.data.projects),
-        threads: byId(a.data.threads),
-        accounts: byId(a.data.accounts),
-        catalogs: a.data.catalogs,
+        projects: replaceHost(s.projects, a.hostId, a.data.projects),
+        threads: replaceHost(s.threads, a.hostId, a.data.threads),
+        accounts: replaceHost(s.accounts, a.hostId, a.data.accounts),
+        catalogs: { ...s.catalogs, [a.hostId]: a.data.catalogs },
       };
     case 'connected':
       return { ...s, connected: a.value };
@@ -48,25 +63,28 @@ function reducer(s: State, a: Action): State {
       return { ...s, loginOutput: { ...s.loginOutput, [a.accountId]: { lines: [], running: true } } };
     case 'event': {
       const e = a.event;
+      const h = a.hostId;
       switch (e.type) {
         case 'project.upsert':
-          return { ...s, projects: { ...s.projects, [e.project.id]: e.project } };
+          return { ...s, projects: { ...s.projects, [e.project.id]: tag(e.project, h) } };
         case 'project.delete':
           return { ...s, projects: without(s.projects, e.id) };
         case 'thread.upsert':
-          return { ...s, threads: { ...s.threads, [e.thread.id]: e.thread } };
+          return { ...s, threads: { ...s.threads, [e.thread.id]: tag(e.thread, h) } };
         case 'thread.delete':
           return { ...s, threads: without(s.threads, e.id), items: without(s.items, e.id) };
         case 'account.upsert':
-          return { ...s, accounts: { ...s.accounts, [e.account.id]: e.account } };
+          return { ...s, accounts: { ...s.accounts, [e.account.id]: tag(e.account, h) } };
         case 'account.delete':
           return { ...s, accounts: without(s.accounts, e.id) };
         case 'catalog':
-          return { ...s, catalogs: e.catalogs };
+          return { ...s, catalogs: { ...s.catalogs, [h]: e.catalogs } };
         case 'draft':
           return { ...s, drafts: { ...s.drafts, [e.threadId]: e.text } };
         case 'items.replace':
           return s.items[e.threadId] ? { ...s, items: { ...s.items, [e.threadId]: e.items } } : s;
+        case 'items.stale':
+          return s; // tratado no provider (rebusca por HTTP)
         case 'item.upsert': {
           const list = s.items[e.item.threadId];
           if (!list) return s; // conversa não aberta: carrega quando abrir
@@ -76,10 +94,7 @@ function reducer(s: State, a: Action): State {
         }
         case 'login.output': {
           const cur = s.loginOutput[e.accountId] ?? { lines: [], running: true };
-          return {
-            ...s,
-            loginOutput: { ...s.loginOutput, [e.accountId]: { ...cur, lines: [...cur.lines, e.line].slice(-50) } },
-          };
+          return { ...s, loginOutput: { ...s.loginOutput, [e.accountId]: { ...cur, lines: [...cur.lines, e.line].slice(-50) } } };
         }
         case 'login.done': {
           const cur = s.loginOutput[e.accountId] ?? { lines: [] };
@@ -94,10 +109,11 @@ function reducer(s: State, a: Action): State {
 const initial: State = {
   ready: false,
   connected: false,
+  hosts: [],
   projects: {},
   threads: {},
   accounts: {},
-  catalogs: [],
+  catalogs: {},
   items: {},
   drafts: {},
   loginOutput: {},
@@ -105,6 +121,8 @@ const initial: State = {
 
 interface Ctx {
   state: State;
+  /** a interface está sendo servida pela nuvem (vários computadores) */
+  cloud: boolean;
   dispatch: React.Dispatch<Action>;
   loadItems: (threadId: string) => Promise<void>;
   refresh: () => Promise<void>;
@@ -112,20 +130,34 @@ interface Ctx {
 
 const StateContext = createContext<Ctx | null>(null);
 
-export function StateProvider({ children, onRevoked }: { children: ReactNode; onRevoked: () => void }) {
+export function StateProvider({ children, cloud, onRevoked }: { children: ReactNode; cloud: boolean; onRevoked: () => void }) {
   const [state, dispatch] = useReducer(reducer, initial);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const openThreads = useRef(new Set<string>());
+  /** computadores cujo estado já foi carregado nesta conexão */
+  const loaded = useRef(new Set<string>());
+
+  const loadHost = useCallback(async (hostId: string) => {
+    loaded.current.add(hostId);
+    try {
+      const data = await hostApi<Bootstrap>(hostId, '/api/bootstrap');
+      dispatch({ type: 'bootstrap', hostId, data });
+    } catch {
+      loaded.current.delete(hostId);
+    }
+  }, []);
 
   const loadItems = useCallback(async (threadId: string) => {
     openThreads.current.add(threadId);
-    const items = await api<ChatItem[]>(`/api/threads/${threadId}/items`);
+    const hostId = stateRef.current.threads[threadId]?.hostId;
+    const items = await hostApi<ChatItem[]>(hostId, `/api/threads/${threadId}/items`);
     dispatch({ type: 'items', threadId, items });
   }, []);
 
   const refresh = useCallback(async () => {
-    const data = await api<Bootstrap>('/api/bootstrap');
-    dispatch({ type: 'bootstrap', data });
-  }, []);
+    await Promise.all(stateRef.current.hosts.filter((h) => h.online).map((h) => loadHost(h.id)));
+  }, [loadHost]);
 
   // WebSocket com reconexão automática; ao reconectar, ressincroniza tudo.
   useEffect(() => {
@@ -134,19 +166,34 @@ export function StateProvider({ children, onRevoked }: { children: ReactNode; on
     let retry = 0;
     let timer: number | undefined;
 
+    const onMessage = (msg: ClientMessage) => {
+      if (msg.type === 'hosts') {
+        dispatch({ type: 'hosts', hosts: msg.hosts });
+        for (const h of msg.hosts) {
+          if (h.online && !loaded.current.has(h.id)) void loadHost(h.id);
+          if (!h.online) loaded.current.delete(h.id); // ao voltar, recarrega
+        }
+        return;
+      }
+      dispatch({ type: 'event', hostId: msg.hostId, event: msg.event });
+      if (msg.event.type === 'items.stale' && openThreads.current.has(msg.event.threadId)) {
+        void loadItems(msg.event.threadId).catch(() => {});
+      }
+    };
+
     const connect = () => {
       clearTimeout(timer);
       if (closed || (ws && ws.readyState <= WebSocket.OPEN)) return;
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       ws.onopen = () => {
         retry = 0;
+        loaded.current.clear(); // a lista de computadores chega logo em seguida e recarrega tudo
         dispatch({ type: 'connected', value: true });
-        void refresh().catch(() => {});
         for (const id of openThreads.current) void loadItems(id).catch(() => {});
       };
       ws.onmessage = (m) => {
         try {
-          dispatch({ type: 'event', event: JSON.parse(m.data) });
+          onMessage(JSON.parse(m.data));
         } catch {
           /* ignora */
         }
@@ -175,9 +222,9 @@ export function StateProvider({ children, onRevoked }: { children: ReactNode; on
       window.removeEventListener('online', onVisible);
       ws?.close();
     };
-  }, [refresh, loadItems, onRevoked]);
+  }, [loadHost, loadItems, onRevoked]);
 
-  const value = useMemo(() => ({ state, dispatch, loadItems, refresh }), [state, loadItems, refresh]);
+  const value = useMemo(() => ({ state, cloud, dispatch, loadItems, refresh }), [state, cloud, loadItems, refresh]);
   return <StateContext.Provider value={value}>{children}</StateContext.Provider>;
 }
 
@@ -185,6 +232,17 @@ export function useAppState() {
   const ctx = useContext(StateContext);
   if (!ctx) throw new Error('useAppState fora do provider');
   return ctx;
+}
+
+/** Catálogo de agentes de um computador. */
+export function useCatalogs(hostId: string | undefined): AgentCatalog[] {
+  const { state } = useAppState();
+  return state.catalogs[hostId ?? ''] ?? Object.values(state.catalogs)[0] ?? [];
+}
+
+export function useHost(hostId: string | undefined) {
+  const { state } = useAppState();
+  return state.hosts.find((h) => h.id === hostId);
 }
 
 // ---------- rotas por hash: #/p/<projeto>, #/t/<conversa>, #/settings ----------
@@ -202,3 +260,5 @@ export function parseRoute(hash: string): Route {
 export const go = (path: string) => {
   location.hash = path;
 };
+
+export { api };

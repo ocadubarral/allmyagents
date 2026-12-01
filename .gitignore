@@ -6,3 +6,6 @@ dist/
 # dados locais (contas, senhas, conversas) nunca vão para o git
 .allmyagents/
 data/
+
+# Cloudflare (estado local do wrangler dev)
+.wrangler/

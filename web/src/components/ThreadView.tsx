@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api, errMsg } from '../api.ts';
-import { go, useAppState } from '../state.tsx';
+import { errMsg, hostApi } from '../api.ts';
+import { go, useAppState, useCatalogs, useHost } from '../state.tsx';
 import { ItemView } from './ItemView.tsx';
 import { Markdown } from './Markdown.tsx';
 import { EFFORT_LABEL, SettingsBar } from './SettingsBar.tsx';
@@ -19,6 +19,9 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
   const [git, setGit] = useState<{ isRepo: boolean; branch?: string; changes?: number } | null>(null);
   const [loadError, setLoadError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const catalogs = useCatalogs(thread?.hostId);
+  const host = useHost(thread?.hostId);
+  const offline = !!host && !host.online;
 
   useEffect(() => {
     loadItems(threadId).catch((e) => setLoadError(errMsg(e)));
@@ -26,11 +29,11 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
 
   useEffect(() => {
     if (!project) return;
-    api<typeof git>(`/api/projects/${project.id}/git`)
+    hostApi<typeof git>(project.hostId, `/api/projects/${project.id}/git`)
       .then(setGit)
       .catch(() => setGit(null));
     // atualiza o status do git quando o agente termina
-  }, [project?.id, thread?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.id, thread?.status, offline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // rolagem automática quando o usuário está perto do fim
   const listRef = useRef<HTMLDivElement>(null);
@@ -61,22 +64,22 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
   const running = thread.status === 'running';
 
   const updateSettings = (patch: Partial<ThreadSettings>) =>
-    api(`/api/threads/${thread.id}`, { method: 'PATCH', body: { settings: { ...thread.settings, ...patch } } }).catch((e) =>
+    hostApi(thread.hostId, `/api/threads/${thread.id}`, { method: 'PATCH', body: { settings: { ...thread.settings, ...patch } } }).catch((e) =>
       alert(errMsg(e)),
     );
 
   const rename = () => {
     const title = prompt('Título da conversa:', thread.title);
-    if (title?.trim()) void api(`/api/threads/${thread.id}`, { method: 'PATCH', body: { title } });
+    if (title?.trim()) void hostApi(thread.hostId, `/api/threads/${thread.id}`, { method: 'PATCH', body: { title } });
   };
 
   const remove = async () => {
     if (!confirm(`Apagar a conversa "${thread.title}"? (os arquivos do projeto não são afetados)`)) return;
-    await api(`/api/threads/${thread.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
+    await hostApi(thread.hostId, `/api/threads/${thread.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
     go(`/p/${project.id}`);
   };
 
-  const catalog = state.catalogs.find((c) => c.agent === thread.settings.agent);
+  const catalog = catalogs.find((c) => c.agent === thread.settings.agent);
   const account = thread.settings.accountId ? state.accounts[thread.settings.accountId] : undefined;
 
   return (
@@ -118,7 +121,7 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
           </span>
           <span>{settingsOpen ? '▴' : '▾'}</span>
         </button>
-        <SettingsBar settings={thread.settings} onChange={updateSettings} compact />
+        <SettingsBar hostId={thread.hostId} settings={thread.settings} onChange={updateSettings} compact />
       </div>
 
       <div className="messages" ref={listRef} onScroll={onScroll}>
@@ -148,7 +151,12 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
         </div>
       </div>
 
-      {catalog && !catalog.available && (
+      {offline && (
+        <div className="banner warning">
+          O computador “{host?.name}” está desligado ou sem internet. Você pode ler a conversa; para continuar, ligue-o.
+        </div>
+      )}
+      {!offline && catalog && !catalog.available && (
         <div className="banner warning">
           O {catalog.label} não foi encontrado no servidor ({catalog.bin}). Instale-o ou ajuste em Configurações.
         </div>
@@ -159,12 +167,12 @@ export function ThreadView({ threadId, onMenu }: { threadId: string; onMenu: () 
         </div>
       )}
 
-      <Composer threadId={thread.id} running={running} />
+      <Composer threadId={thread.id} hostId={thread.hostId} running={running} disabled={offline} />
     </div>
   );
 }
 
-function Composer({ threadId, running }: { threadId: string; running: boolean }) {
+function Composer({ threadId, hostId, running, disabled }: { threadId: string; hostId?: string; running: boolean; disabled?: boolean }) {
   const [text, setText] = useState(() => {
     try {
       return localStorage.getItem(draftKey(threadId)) ?? '';
@@ -194,11 +202,11 @@ function Composer({ threadId, running }: { threadId: string; running: boolean })
 
   const send = async () => {
     const value = text.trim();
-    if (!value || running || sending) return;
+    if (!value || running || sending || disabled) return;
     setSending(true);
     setText('');
     try {
-      await api(`/api/threads/${threadId}/messages`, { body: { text: value } });
+      await hostApi(hostId, `/api/threads/${threadId}/messages`, { body: { text: value } });
     } catch (e) {
       setText(value);
       alert(errMsg(e));
@@ -207,7 +215,7 @@ function Composer({ threadId, running }: { threadId: string; running: boolean })
     }
   };
 
-  const stop = () => api(`/api/threads/${threadId}/stop`, { body: {} }).catch((e) => alert(errMsg(e)));
+  const stop = () => hostApi(hostId, `/api/threads/${threadId}/stop`, { body: {} }).catch((e) => alert(errMsg(e)));
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isTouch()) {
@@ -232,7 +240,7 @@ function Composer({ threadId, running }: { threadId: string; running: boolean })
             <StopIcon />
           </button>
         ) : (
-          <button className="send-btn" onClick={send} disabled={!text.trim() || sending} title="Enviar">
+          <button className="send-btn" onClick={send} disabled={!text.trim() || sending || disabled} title="Enviar">
             <SendIcon />
           </button>
         )}

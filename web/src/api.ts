@@ -31,3 +31,8 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 }
 
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Chama a API de um computador específico: /api/x → /api/h/<computador>/x */
+export function hostApi<T = unknown>(hostId: string | undefined, path: string, init: { method?: string; body?: unknown } = {}) {
+  return api<T>(`/api/h/${encodeURIComponent(hostId ?? 'local')}${path.replace(/^\/api/, '')}`, init);
+}

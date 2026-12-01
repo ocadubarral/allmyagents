@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,8 +12,9 @@ import { Bus, run } from './util.ts';
 import { Accounts } from './accounts.ts';
 import { Runner } from './runner.ts';
 import { Importer } from './importer.ts';
+import { RelayClient } from './relay-client.ts';
 import { getCatalogs } from './agents/catalog.ts';
-import type { AccessLevel, AgentKind, Project, Thread, ThreadSettings } from '../../shared/types.ts';
+import type { AccessLevel, AgentKind, ClientMessage, Host, Project, Thread, ThreadSettings } from '../../shared/types.ts';
 
 // Um erro inesperado não derruba o servidor: fica registrado em <dados>/server.log.
 const logFile = path.join(config.dataDir, 'server.log');
@@ -36,10 +38,24 @@ const accounts = new Accounts(store, bus);
 const runner = new Runner(store, bus, accounts);
 const importer = new Importer(store, bus, () => runner.busy);
 runner.setImporter(importer);
+/** segredo que só a conexão com a nuvem (neste mesmo processo) conhece */
+const internalSecret = crypto.randomBytes(32).toString('hex');
+const relay = new RelayClient(config.dataDir, bus, config.port, internalSecret);
+
+function localHost(): Host {
+  return { id: 'local', name: relay.name, platform: process.platform, online: true, local: true };
+}
 
 const app = express();
 app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '2mb' }));
+
+// A interface fala com cada computador por /api/h/<computador>/…; aqui o computador é este mesmo.
+app.use((req, _res, next) => {
+  const m = req.url.match(/^\/api\/h\/[^/?]+(.*)$/);
+  if (m) req.url = '/api' + (m[1] || '');
+  next();
+});
 
 type Handler = (req: Request, res: Response) => unknown;
 const h = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => {
@@ -55,7 +71,20 @@ const ip = (req: Request) => req.ip ?? req.socket.remoteAddress ?? '?';
 // ---------------- autenticação ----------------
 
 app.get('/api/auth/state', (req, res) => {
-  res.json({ needsSetup: auth.needsSetup, authenticated: !!auth.sessionFor(req) });
+  res.json({ needsSetup: auth.needsSetup, authenticated: !!auth.sessionFor(req), cloud: false });
+});
+
+// O app desktop abre a interface já autenticado (token gerado a cada abertura do app).
+app.get('/api/auth/desktop', (req, res) => {
+  const token = String(req.query.token ?? '');
+  const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+  if (!config.desktopToken || !loopback || token.length !== config.desktopToken.length ||
+      !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(config.desktopToken))) {
+    res.status(401).send('Não autorizado.');
+    return;
+  }
+  auth.createSession(req, res);
+  res.redirect('/');
 });
 
 app.post(
@@ -86,7 +115,36 @@ app.post(
   }),
 );
 
-app.use('/api', auth.middleware);
+app.use('/api', (req, res, next) => {
+  // pedidos repassados pela nuvem já foram autenticados lá
+  const internal = req.headers['x-ama-internal'];
+  if (typeof internal === 'string' && internal.length === internalSecret.length &&
+      crypto.timingSafeEqual(Buffer.from(internal), Buffer.from(internalSecret))) {
+    res.locals.session = { id: 'cloud' };
+    next();
+    return;
+  }
+  auth.middleware(req, res, next);
+});
+
+// ---------------- computadores e nuvem ----------------
+
+app.get(
+  '/api/hosts',
+  h(() => [localHost()]),
+);
+app.get(
+  '/api/relay',
+  h(() => relay.status()),
+);
+app.post(
+  '/api/relay/connect',
+  h((req) => relay.register(String(req.body?.url ?? ''), String(req.body?.password ?? ''), req.body?.name)),
+);
+app.post(
+  '/api/relay/disconnect',
+  h(() => relay.disconnect()),
+);
 
 app.get(
   '/api/auth/devices',
@@ -540,9 +598,9 @@ server.on('upgrade', (req, socket, head) => {
       alive = false;
       ws.ping();
     }, 30_000);
-    const off = bus.on((e) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(e));
-    });
+    const send = (m: ClientMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
+    send({ type: 'hosts', hosts: [localHost()] });
+    const off = bus.on((event) => send({ type: 'host.event', hostId: 'local', event }));
     ws.on('close', () => {
       clearInterval(ping);
       off();
@@ -572,6 +630,7 @@ server.listen(config.port, config.host, () => {
   console.log(`  Dados em ${config.dataDir}`);
   if (auth.needsSetup) console.log('  Primeiro acesso: abra o endereço acima e crie sua senha.\n');
   importer.start();
+  relay.start();
   if (importer.enabled) console.log(`  Importando sessões de ${importer.claudeHome} e ${importer.codexHome}`);
   void getCatalogs().then((c) =>
     c.forEach((x) => console.log(`  ${x.label}: ${x.available ? x.version : `não encontrado (${x.bin})`}`)),
@@ -580,6 +639,7 @@ server.listen(config.port, config.host, () => {
 
 function shutdown() {
   importer.stop();
+  relay.stop();
   runner.stopAll();
   setTimeout(() => process.exit(0), 1500).unref();
   server.close(() => process.exit(0));

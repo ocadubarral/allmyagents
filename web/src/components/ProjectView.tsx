@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { api, errMsg } from '../api.ts';
+import { errMsg, hostApi } from '../api.ts';
 import { go, useAppState } from '../state.tsx';
 import { SettingsBar } from './SettingsBar.tsx';
 import { AgentBadge, newThread, PlusIcon, StatusDot, timeAgo, TopBar } from './ui.tsx';
@@ -27,7 +27,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
   }
 
   const patch = (body: Record<string, unknown>) =>
-    api(`/api/projects/${project.id}`, { method: 'PATCH', body }).catch((e) => alert(errMsg(e)));
+    hostApi(project.hostId, `/api/projects/${project.id}`, { method: 'PATCH', body }).catch((e) => alert(errMsg(e)));
 
   const updateDefaults = (p: Partial<ThreadSettings>) => patch({ defaults: { ...project.defaults, ...p } });
 
@@ -41,7 +41,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
   };
   const remove = async () => {
     if (!confirm(`Remover o projeto "${project.name}" e suas conversas da plataforma?\n\nOs arquivos em ${project.path} NÃO são apagados.`)) return;
-    await api(`/api/projects/${project.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
+    await hostApi(project.hostId, `/api/projects/${project.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
     go('/');
   };
 
@@ -50,7 +50,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
       <TopBar
         onMenu={onMenu}
         actions={
-          <button className="btn primary small" onClick={() => newThread(project.id).catch((e) => alert(errMsg(e)))}>
+          <button className="btn primary small" onClick={() => newThread(project).catch((e) => alert(errMsg(e)))}>
             <PlusIcon /> Nova conversa
           </button>
         }
@@ -65,7 +65,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
         <section className="card">
           <h3>Padrões para novas conversas</h3>
           <p className="muted small">Cada conversa pode mudar isso depois. A última escolha feita numa conversa vira o padrão do projeto.</p>
-          <SettingsBar settings={project.defaults} onChange={updateDefaults} />
+          <SettingsBar hostId={project.hostId} settings={project.defaults} onChange={updateDefaults} />
         </section>
 
         <section className="card">

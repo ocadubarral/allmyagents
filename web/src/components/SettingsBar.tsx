@@ -1,4 +1,4 @@
-import { useAppState } from '../state.tsx';
+import { useAppState, useCatalogs } from '../state.tsx';
 import { ACCESS_LABELS, type AccessLevel, type AgentKind, type ThreadSettings } from '../../../shared/types.ts';
 
 export const EFFORT_LABEL: Record<string, string> = {
@@ -18,17 +18,20 @@ const CUSTOM = '__custom__';
  * Mudanças valem a partir da próxima mensagem.
  */
 export function SettingsBar({
+  hostId,
   settings,
   onChange,
   compact,
 }: {
+  hostId?: string;
   settings: ThreadSettings;
   onChange: (patch: Partial<ThreadSettings>) => void;
   compact?: boolean;
 }) {
   const { state } = useAppState();
-  const catalog = state.catalogs.find((c) => c.agent === settings.agent);
-  const accounts = Object.values(state.accounts).filter((a) => a.agent === settings.agent);
+  const catalogs = useCatalogs(hostId);
+  const catalog = catalogs.find((c) => c.agent === settings.agent);
+  const accounts = Object.values(state.accounts).filter((a) => a.agent === settings.agent && a.hostId === hostId);
   const models = catalog?.models ?? [];
   const model = models.find((m) => m.id === settings.model);
   const efforts = model?.efforts.length ? model.efforts : (catalog?.efforts ?? []);
@@ -54,11 +57,11 @@ export function SettingsBar({
           value={settings.agent}
           onChange={(e) => {
             const agent = e.target.value as AgentKind;
-            const first = Object.values(state.accounts).find((a) => a.agent === agent);
+            const first = Object.values(state.accounts).find((a) => a.agent === agent && a.hostId === hostId);
             onChange({ agent, accountId: first?.id ?? null, model: '', effort: '' });
           }}
         >
-          {state.catalogs.map((c) => (
+          {catalogs.map((c) => (
             <option key={c.agent} value={c.agent}>
               {c.label}
               {c.available ? '' : ' (não instalado)'}

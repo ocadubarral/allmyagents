@@ -8,17 +8,17 @@ import { ProjectView } from './components/ProjectView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { HomeView } from './components/HomeView.tsx';
 
-type AuthState = { loading: true } | { loading: false; needsSetup: boolean; authenticated: boolean };
+type AuthState = { loading: true } | { loading: false; needsSetup: boolean; authenticated: boolean; cloud: boolean };
 
 export function App() {
   const [auth, setAuth] = useState<AuthState>({ loading: true });
 
   const check = useCallback(async () => {
     try {
-      const s = await api<{ needsSetup: boolean; authenticated: boolean }>('/api/auth/state');
-      setAuth({ loading: false, ...s });
+      const s = await api<{ needsSetup: boolean; authenticated: boolean; cloud?: boolean }>('/api/auth/state');
+      setAuth({ loading: false, ...s, cloud: !!s.cloud });
     } catch {
-      setAuth({ loading: false, needsSetup: false, authenticated: false });
+      setAuth({ loading: false, needsSetup: false, authenticated: false, cloud: false });
     }
   }, []);
 
@@ -30,9 +30,9 @@ export function App() {
   }, [check]);
 
   if (auth.loading) return <div className="splash">Carregando…</div>;
-  if (!auth.authenticated) return <AuthScreen needsSetup={auth.needsSetup} onDone={check} />;
+  if (!auth.authenticated) return <AuthScreen needsSetup={auth.needsSetup} cloud={auth.cloud} onDone={check} />;
   return (
-    <StateProvider onRevoked={check}>
+    <StateProvider cloud={auth.cloud} onRevoked={check}>
       <Shell />
     </StateProvider>
   );
@@ -58,7 +58,7 @@ function Shell() {
 
   const openMenu = () => setDrawer(true);
 
-  if (!state.ready) return <div className="splash">Conectando ao servidor…</div>;
+  if (!state.ready) return <div className="splash">Conectando…</div>;
 
   let main;
   if (route.name === 'thread') main = <ThreadView key={route.id} threadId={route.id} onMenu={openMenu} />;

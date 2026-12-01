@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, errMsg } from '../api.ts';
-import { useAppState } from '../state.tsx';
-import { Modal } from './ui.tsx';
+import { errMsg, hostApi } from '../api.ts';
+import { useAppState, useCatalogs } from '../state.tsx';
+
+import { Modal, platformLabel } from './ui.tsx';
 import type { AgentKind, Project } from '../../../shared/types.ts';
 
 interface Listing {
@@ -13,14 +14,14 @@ interface Listing {
   dirs: { name: string; path: string; isGit: boolean }[];
 }
 
-export function FolderPicker({ value, onPick }: { value: string; onPick: (path: string) => void }) {
+export function FolderPicker({ hostId, value, onPick }: { hostId?: string; value: string; onPick: (path: string) => void }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState('');
 
   const load = async (path: string) => {
     setError('');
     try {
-      setListing(await api<Listing>(`/api/fs/list?path=${encodeURIComponent(path)}`));
+      setListing(await hostApi<Listing>(hostId, `/api/fs/list?path=${encodeURIComponent(path)}`));
     } catch (e) {
       setError(errMsg(e));
     }
@@ -36,7 +37,7 @@ export function FolderPicker({ value, onPick }: { value: string; onPick: (path: 
     const name = prompt('Nome da nova pasta:');
     if (!name) return;
     try {
-      const r = await api<{ path: string }>('/api/fs/mkdir', { body: { path: `${listing.path}${/[\\/]$/.test(listing.path) ? '' : '/'}${name}` } });
+      const r = await hostApi<{ path: string }>(hostId, '/api/fs/mkdir', { body: { path: `${listing.path}${/[\\/]$/.test(listing.path) ? '' : '/'}${name}` } });
       await load(r.path);
       onPick(r.path);
     } catch (e) {
@@ -102,13 +103,16 @@ export function FolderPicker({ value, onPick }: { value: string; onPick: (path: 
 
 export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const { state } = useAppState();
+  const onlineHosts = state.hosts.filter((h) => h.online);
+  const [hostId, setHostId] = useState(onlineHosts[0]?.id ?? 'local');
+  const catalogs = useCatalogs(hostId);
   const [mode, setMode] = useState<'folder' | 'clone'>('folder');
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [parent, setParent] = useState('');
   const [browsing, setBrowsing] = useState(false);
-  const firstAvailable = state.catalogs.find((c) => c.available)?.agent ?? 'claude';
+  const firstAvailable = catalogs.find((c) => c.available)?.agent ?? 'claude';
   const [agent, setAgent] = useState<AgentKind>(firstAvailable);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -121,8 +125,8 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
       const defaults = { agent };
       const p =
         mode === 'folder'
-          ? await api<Project>('/api/projects', { body: { name, path, defaults } })
-          : await api<Project>('/api/projects/clone', { body: { url, parent, name, defaults } });
+          ? await hostApi<Project>(hostId, '/api/projects', { body: { name, path, defaults } })
+          : await hostApi<Project>(hostId, '/api/projects/clone', { body: { url, parent, name, defaults } });
       onCreated(p.id);
     } catch (err) {
       setError(errMsg(err));
@@ -134,6 +138,26 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
   return (
     <Modal title="Novo projeto" onClose={onClose}>
       <form className="form" onSubmit={submit}>
+        {onlineHosts.length > 1 && (
+          <label>
+            Computador
+            <select
+              value={hostId}
+              onChange={(e) => {
+                setHostId(e.target.value);
+                setPath('');
+                setParent('');
+                setBrowsing(false);
+              }}
+            >
+              {onlineHosts.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name} {platformLabel(h.platform) && `(${platformLabel(h.platform)})`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="segmented">
           <button type="button" className={mode === 'folder' ? 'on' : ''} onClick={() => setMode('folder')}>
             Pasta existente
@@ -183,6 +207,8 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
 
         {browsing && (
           <FolderPicker
+            key={hostId}
+            hostId={hostId}
             value={mode === 'folder' ? path : parent}
             onPick={(p) => (mode === 'folder' ? setPath(p) : setParent(p))}
           />
@@ -196,7 +222,7 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
         <label>
           Agente padrão
           <select value={agent} onChange={(e) => setAgent(e.target.value as AgentKind)}>
-            {state.catalogs.map((c) => (
+            {catalogs.map((c) => (
               <option key={c.agent} value={c.agent}>
                 {c.label}
                 {c.available ? '' : ' (não instalado)'}

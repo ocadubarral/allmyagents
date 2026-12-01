@@ -142,7 +142,7 @@ after(() => {
 
 test('autenticação: primeiro acesso, login e proteção das rotas', async () => {
   assert.equal((await call('/api/bootstrap')).status, 401);
-  assert.deepEqual((await call('/api/auth/state')).data, { needsSetup: true, authenticated: false });
+  assert.deepEqual((await call('/api/auth/state')).data, { needsSetup: true, authenticated: false, cloud: false });
   assert.equal((await call('/api/auth/setup', { body: { password: 'curta' } })).status, 400);
 
   const setup = await call('/api/auth/setup', { body: { password: 'senha-forte-123' } });
@@ -160,7 +160,10 @@ test('autenticação: primeiro acesso, login e proteção das rotas', async () =
   assert.equal(devices.data.filter((d) => d.current).length, 1);
 
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: { Cookie: cookie } });
-  ws.on('message', (m) => events.push(JSON.parse(String(m))));
+  ws.on('message', (m) => {
+    const msg = JSON.parse(String(m));
+    if (msg.type === 'host.event') events.push(msg.event);
+  });
   await new Promise((r, j) => {
     ws.once('open', r);
     ws.once('error', j);
