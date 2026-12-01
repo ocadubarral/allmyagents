@@ -30,9 +30,13 @@ jobs:
       - name: Dependências do app
         working-directory: desktop
         run: npm ci --no-audit --no-fund
+      - name: Desligar indexação do Spotlight (evita erro do hdiutil ao criar o .dmg)
+        if: runner.os == 'macOS'
+        run: sudo mdutil -a -i off
       - name: Instalador
         working-directory: desktop
-        run: npm run dist
+        shell: bash
+        run: npm run dist || (echo "Tentando de novo…" && sleep 10 && npm run dist)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
