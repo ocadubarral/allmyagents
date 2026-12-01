@@ -1,0 +1,65 @@
+{
+  "name": "allmyagents-desktop",
+  "productName": "AllMyAgents",
+  "version": "0.2.0",
+  "private": true,
+  "description": "AllMyAgents: seus agentes de código (Claude Code, Codex) em um app.",
+  "author": "AllMyAgents",
+  "main": "main.cjs",
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs",
+    "start": "npm run bundle && electron .",
+    "dist": "npm run bundle && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2"
+  },
+  "build": {
+    "appId": "com.allmyagents.desktop",
+    "productName": "AllMyAgents",
+    "artifactName": "AllMyAgents-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "package.json",
+      "app/**/*",
+      "build/tray*.png"
+    ],
+    "asarUnpack": [
+      "app/**/*"
+    ],
+    "icon": "build/icon.png",
+    "afterPack": "scripts/after-pack.cjs",
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] }
+      ]
+    },
+    "dmg": {
+      "title": "AllMyAgents"
+    },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AllMyAgents"
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Development"
+    }
+  }
+}

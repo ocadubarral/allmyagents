@@ -1,0 +1,287 @@
+/**
+ * App desktop do AllMyAgents (Mac e Windows).
+ *
+ * - Roda o servidor do AllMyAgents em segundo plano (processo utilitário do Electron).
+ * - Fica perto do relógio (bandeja / barra de menus) e pode iniciar junto com o sistema.
+ * - A janela abre a interface: a da nuvem, se este computador estiver conectado a ela
+ *   (todos os seus computadores numa tela só), ou a local.
+ */
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell, utilityProcess } = require('electron');
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+const DATA_DIR = process.env.ALLMYAGENTS_DATA || path.join(os.homedir(), '.allmyagents');
+const APP_DIR = path.join(__dirname, 'app').replace('app.asar', 'app.asar.unpacked');
+const LOG_DIR = path.join(app.getPath('userData'), 'logs');
+const desktopToken = crypto.randomBytes(24).toString('hex');
+const startedHidden = process.argv.includes('--hidden') || app.getLoginItemSettings().wasOpenedAsHidden;
+
+let win = null;
+let tray = null;
+let server = null;
+let port = 0;
+let quitting = false;
+let restarts = 0;
+
+// ---------------- ambiente ----------------
+
+/**
+ * Apps abertos pelo Finder/Dock não herdam o PATH do terminal, então o `claude` e o `codex`
+ * instalados via npm/Homebrew não seriam encontrados. Lemos o PATH do shell de login.
+ */
+function resolvePath() {
+  const extra =
+    process.platform === 'win32'
+      ? [path.join(os.homedir(), '.local', 'bin'), process.env.APPDATA && path.join(process.env.APPDATA, 'npm')]
+      : ['/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.npm-global', 'bin'), path.join(os.homedir(), '.claude', 'local')];
+  let base = process.env.PATH || '';
+  if (process.platform !== 'win32') {
+    try {
+      const shellBin = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+      const out = execFileSync(shellBin, ['-ilc', 'printf "__AMA__%s__AMA__" "$PATH"'], { encoding: 'utf8', timeout: 8000 });
+      const m = out.match(/__AMA__(.*)__AMA__/);
+      if (m) base = m[1];
+    } catch {
+      /* usa o PATH atual */
+    }
+  }
+  const sep = process.platform === 'win32' ? ';' : ':';
+  return [...new Set([...base.split(sep), ...extra.filter(Boolean)])].filter(Boolean).join(sep);
+}
+
+function freePort(preferred) {
+  const tryPort = (p) =>
+    new Promise((resolve) => {
+      const s = net.createServer();
+      s.once('error', () => resolve(null));
+      s.listen(p, '127.0.0.1', () => {
+        const got = s.address().port;
+        s.close(() => resolve(got));
+      });
+    });
+  return tryPort(preferred).then((p) => p ?? tryPort(0));
+}
+
+function relayUrl() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'relay.json'), 'utf8'));
+    return cfg && cfg.url ? cfg.url : null;
+  } catch {
+    return null;
+  }
+}
+
+const localUrl = () => `http://127.0.0.1:${port}`;
+
+// ---------------- servidor ----------------
+
+function startServer(envPath) {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+  const log = fs.createWriteStream(path.join(LOG_DIR, 'server.log'), { flags: 'a' });
+  server = utilityProcess.fork(path.join(APP_DIR, 'server.cjs'), [], {
+    serviceName: 'AllMyAgents',
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      PATH: envPath,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      ALLMYAGENTS_DATA: DATA_DIR,
+      ALLMYAGENTS_WEB_DIST: path.join(APP_DIR, 'web'),
+      ALLMYAGENTS_DESKTOP_TOKEN: desktopToken,
+      // evita que o servidor ache que está dentro de outra sessão do Claude Code
+      CLAUDECODE: '',
+    },
+  });
+  server.stdout?.on('data', (d) => log.write(d));
+  server.stderr?.on('data', (d) => log.write(d));
+  server.on('exit', (code) => {
+    log.write(`\n[app] servidor saiu com código ${code}\n`);
+    server = null;
+    if (quitting) return;
+    if (code === 3) {
+      dialog.showErrorBox(
+        'AllMyAgents já está rodando',
+        'Outro AllMyAgents já está rodando neste computador (por exemplo, pelo iniciar.cmd). Feche-o e abra o app de novo.',
+      );
+      quitting = true;
+      app.quit();
+      return;
+    }
+    if (restarts++ < 5) setTimeout(() => startServer(envPath), 2000);
+  });
+}
+
+async function waitForServer() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const r = await fetch(`${localUrl()}/api/auth/state`);
+      if (r.ok) return true;
+    } catch {
+      /* ainda subindo */
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
+}
+
+// ---------------- janela ----------------
+
+async function loadUi() {
+  if (!win) return;
+  const cloud = relayUrl();
+  if (cloud) {
+    try {
+      await win.loadURL(cloud);
+      return;
+    } catch {
+      /* sem internet: cai para a interface local */
+    }
+  }
+  await win.loadURL(`${localUrl()}/api/auth/desktop?token=${desktopToken}`);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 380,
+    minHeight: 500,
+    title: 'AllMyAgents',
+    backgroundColor: '#0f1115',
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, sandbox: true },
+  });
+
+  // links externos (login do Claude/ChatGPT, GitHub…) abrem no navegador padrão
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    const allowed = [localUrl(), relayUrl()].filter(Boolean).map((u) => new URL(u).origin);
+    if (!allowed.includes(new URL(url).origin)) {
+      e.preventDefault();
+      void shell.openExternal(url);
+    }
+  });
+
+  win.once('ready-to-show', () => {
+    if (!startedHidden) win.show();
+  });
+  // fechar a janela só esconde: os agentes continuam trabalhando
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+      if (process.platform === 'darwin') app.dock?.hide();
+    }
+  });
+  void loadUi();
+}
+
+function showWindow() {
+  if (process.platform === 'darwin') app.dock?.show();
+  if (!win) createWindow();
+  win.show();
+  win.focus();
+}
+
+// ---------------- bandeja ----------------
+
+function trayIcon() {
+  const dir = path.join(__dirname, 'build');
+  if (process.platform === 'darwin') {
+    const img = nativeImage.createFromPath(path.join(dir, 'trayTemplate.png'));
+    img.setTemplateImage(true);
+    return img;
+  }
+  return nativeImage.createFromPath(path.join(dir, 'tray.png'));
+}
+
+function buildTrayMenu() {
+  const login = app.getLoginItemSettings().openAtLogin;
+  const cloud = relayUrl();
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Abrir AllMyAgents', click: showWindow },
+      ...(cloud ? [{ label: 'Abrir no navegador', click: () => shell.openExternal(cloud) }] : []),
+      {
+        label: 'Abrir só este computador',
+        click: () => {
+          showWindow();
+          void win.loadURL(`${localUrl()}/api/auth/desktop?token=${desktopToken}`);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Iniciar com o computador',
+        type: 'checkbox',
+        checked: login,
+        click: (item) => {
+          setOpenAtLogin(item.checked);
+          buildTrayMenu();
+        },
+      },
+      { label: 'Ver registros', click: () => shell.openPath(LOG_DIR) },
+      { type: 'separator' },
+      {
+        label: 'Sair',
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function setOpenAtLogin(enabled) {
+  app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: true, args: ['--hidden'] });
+}
+
+// ---------------- ciclo de vida ----------------
+
+app.on('second-instance', showWindow);
+app.on('activate', showWindow);
+app.on('before-quit', () => {
+  quitting = true;
+  server?.kill();
+});
+app.on('window-all-closed', () => {
+  /* continua na bandeja */
+});
+
+app.whenReady().then(async () => {
+  // primeira abertura: liga o "iniciar com o computador"
+  const flag = path.join(app.getPath('userData'), 'first-run-done');
+  if (!fs.existsSync(flag)) {
+    setOpenAtLogin(true);
+    fs.mkdirSync(path.dirname(flag), { recursive: true });
+    fs.writeFileSync(flag, new Date().toISOString());
+  }
+
+  port = await freePort(4317);
+  startServer(resolvePath());
+
+  tray = new Tray(trayIcon());
+  tray.setToolTip('AllMyAgents');
+  tray.on('click', showWindow);
+  buildTrayMenu();
+
+  if (!(await waitForServer())) {
+    dialog.showErrorBox('AllMyAgents', `O servidor interno não iniciou. Veja os registros em ${LOG_DIR}.`);
+  }
+  createWindow();
+  if (startedHidden && process.platform === 'darwin') app.dock?.hide();
+});

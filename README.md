@@ -10,6 +10,46 @@ Uma plataforma web para gerenciar todos os seus projetos com agentes de código 
 
 > Inspirado no [t3code](https://github.com/pingdotgg/t3code): uma interface para os CLIs oficiais dos agentes, que continuam fazendo o trabalho de verdade.
 
+## App para Mac e Windows + nuvem
+
+```
+ celular / qualquer navegador ──┐
+                                ├──► sua nuvem na Cloudflare (login + endereço fixo)
+ app no Mac  ───────────────────┤        os apps se conectam a ela sozinhos,
+ app no Windows ────────────────┘        sem abrir portas
+```
+
+- **App desktop** (`desktop/`): instalador `.dmg` (Mac) e `.exe` (Windows). Roda o servidor por dentro, fica perto do relógio, inicia com o computador e entra sem senha local. Os instaladores são gerados pelo GitHub em **Actions → "Apps desktop" → Run workflow** e ficam na página **Releases** do repositório.
+- **Nuvem** (`relay/`): um Cloudflare Worker com Durable Object. Serve a interface, cuida do login e liga o navegador/celular aos seus computadores, mostrando os projetos de todos eles numa tela só.
+
+### Publicar a sua nuvem (uma vez)
+
+No computador, na pasta do projeto (o comando abre o navegador para você entrar na Cloudflare):
+
+```bash
+npm install
+```
+```bash
+npm run build
+```
+```bash
+cd relay
+```
+```bash
+npx wrangler deploy
+```
+
+No fim aparece o endereço (ex.: `https://allmyagents.seu-usuario.workers.dev`). Abra-o, crie a senha e, no app de cada computador, vá em **Contas e configurações → Nuvem** e conecte com esse endereço e a senha. O plano gratuito da Cloudflare é suficiente para uso pessoal.
+
+### Instalar o app sem certificado de desenvolvedor
+
+Os instaladores não são assinados por Apple/Microsoft (isso exige contas pagas), então o sistema avisa na primeira abertura:
+
+- **Mac:** abra o `.dmg`, arraste o AllMyAgents para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** → **Abrir**. Se o macOS disser que o app "está danificado", rode no Terminal `xattr -cr /Applications/AllMyAgents.app` e abra de novo. Use o `.dmg` **arm64** em Macs com chip Apple (M1–M4) e **x64** em Macs Intel.
+- **Windows:** se aparecer "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**.
+
+O app usa os mesmos dados de `~/.allmyagents`: se você usava o `iniciar.cmd`, feche-o e apague o atalho de inicialização (Win+R → `shell:startup`) antes de abrir o app.
+
 ## Como funciona
 
 ```

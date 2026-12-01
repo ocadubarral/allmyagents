@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { hostApi } from '../api.ts';
+import type { RelayStatus } from '../../../shared/types.ts';
 import { go, useAppState } from '../state.tsx';
 import { NewProjectDialog } from './NewProjectDialog.tsx';
 import { AgentBadge, StatusDot, timeAgo, TopBar } from './ui.tsx';
@@ -6,6 +8,10 @@ import { AgentBadge, StatusDot, timeAgo, TopBar } from './ui.tsx';
 export function HomeView({ onMenu }: { onMenu: () => void }) {
   const { state, cloud } = useAppState();
   const [creating, setCreating] = useState(false);
+  const [relay, setRelay] = useState<RelayStatus | null>(null);
+  useEffect(() => {
+    if (!cloud) hostApi<RelayStatus>('local', '/api/relay').then(setRelay).catch(() => {});
+  }, [cloud]);
   const projects = Object.values(state.projects);
   const accounts = Object.values(state.accounts);
   const installed = Object.values(state.catalogs)
@@ -49,6 +55,20 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
       ),
     },
   ];
+  if (!cloud && relay) {
+    steps.push({
+      done: relay.configured,
+      title: 'Conectar à nuvem',
+      detail: relay.configured
+        ? `Conectado a ${relay.url}`
+        : 'Para usar de qualquer lugar (celular, outro computador) e ver os projetos de todos os seus computadores juntos.',
+      action: (
+        <a className="btn small" href="#/settings">
+          Conectar
+        </a>
+      ),
+    });
+  }
 
   return (
     <div className="view">

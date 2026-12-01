@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from './config.ts';
@@ -618,24 +619,67 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   logCrash('server', e);
 });
 
-server.listen(config.port, config.host, () => {
-  console.log(`\n  AllMyAgents rodando em http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`);
-  if (config.host === '0.0.0.0') {
-    for (const list of Object.values(os.networkInterfaces())) {
-      for (const n of list ?? []) {
-        if (n.family === 'IPv4' && !n.internal) console.log(`  Na rede:  http://${n.address}:${config.port}`);
+// Só um AllMyAgents por pasta de dados (ex.: iniciar.cmd e o app desktop ao mesmo tempo).
+const lockFile = path.join(config.dataDir, 'server.lock');
+async function otherInstanceRunning(): Promise<string | null> {
+  try {
+    const [pid, port] = fs.readFileSync(lockFile, 'utf8').trim().split(':').map(Number);
+    if (!pid || pid === process.pid) return null;
+    process.kill(pid, 0); // lança se o processo não existe
+    const alive = await new Promise<boolean>((resolve) => {
+      const s = net.connect(port, '127.0.0.1', () => {
+        s.destroy();
+        resolve(true);
+      });
+      s.on('error', () => resolve(false));
+      s.setTimeout(1500, () => {
+        s.destroy();
+        resolve(false);
+      });
+    });
+    return alive ? `${pid} na porta ${port}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function start() {
+  const other = await otherInstanceRunning();
+  if (other) {
+    console.error(`\n  O AllMyAgents já está rodando neste computador (processo ${other}).`);
+    console.error('  Feche a outra janela/app antes de abrir de novo.\n');
+    process.exit(3);
+  }
+  fs.writeFileSync(lockFile, `${process.pid}:${config.port}`);
+  process.on('exit', () => {
+    try {
+      if (fs.readFileSync(lockFile, 'utf8').startsWith(`${process.pid}:`)) fs.rmSync(lockFile);
+    } catch {
+      /* já removido */
+    }
+  });
+
+  server.listen(config.port, config.host, () => {
+    console.log(`\n  AllMyAgents rodando em http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`);
+    if (config.host === '0.0.0.0') {
+      for (const list of Object.values(os.networkInterfaces())) {
+        for (const n of list ?? []) {
+          if (n.family === 'IPv4' && !n.internal) console.log(`  Na rede:  http://${n.address}:${config.port}`);
+        }
       }
     }
-  }
-  console.log(`  Dados em ${config.dataDir}`);
-  if (auth.needsSetup) console.log('  Primeiro acesso: abra o endereço acima e crie sua senha.\n');
-  importer.start();
-  relay.start();
-  if (importer.enabled) console.log(`  Importando sessões de ${importer.claudeHome} e ${importer.codexHome}`);
-  void getCatalogs().then((c) =>
-    c.forEach((x) => console.log(`  ${x.label}: ${x.available ? x.version : `não encontrado (${x.bin})`}`)),
-  );
-});
+    console.log(`  Dados em ${config.dataDir}`);
+    if (auth.needsSetup) console.log('  Primeiro acesso: abra o endereço acima e crie sua senha.\n');
+    importer.start();
+    relay.start();
+    if (importer.enabled) console.log(`  Importando sessões de ${importer.claudeHome} e ${importer.codexHome}`);
+    void getCatalogs().then((c) =>
+      c.forEach((x) => console.log(`  ${x.label}: ${x.available ? x.version : `não encontrado (${x.bin})`}`)),
+    );
+  });
+}
+
+void start();
 
 function shutdown() {
   importer.stop();
