@@ -44,7 +44,22 @@ function writeFixtures() {
       { type: 'custom-title', customTitle: 'Criar README', sessionId: CLAUDE_SESSION },
     ),
   );
+  // sessões automáticas (SDK, rotina agendada do Cowork, codex exec): não podem virar conversas
+  for (const [id, entrypoint] of [['22222222-2222-4333-8444-555555555555', 'sdk-ts'], ['33333333-2222-4333-8444-555555555555', 'local-agent']]) {
+    fs.writeFileSync(
+      path.join(claudeSessionDir, `${id}.jsonl`),
+      jl({ cwd: termProject, sessionId: id, entrypoint, type: 'user', uuid: `x${id}`, timestamp: '2026-11-05T10:00:00Z', message: { role: 'user', content: 'Scheduled routine: Check in' } }),
+    );
+  }
   const codexDir = path.join(codexHome, 'sessions', '2026', '11', '02');
+  fs.mkdirSync(codexDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(codexDir, 'rollout-2026-11-02T08-00-00-019a0000-eeee-7bbb-8ccc-dddddddddddd.jsonl'),
+    jl(
+      { timestamp: '2026-11-02T08:00:00Z', type: 'session_meta', payload: { id: '019a0000-eeee-7bbb-8ccc-dddddddddddd', cwd: codexProject, source: 'exec', originator: 'codex_exec' } },
+      { timestamp: '2026-11-02T08:00:01Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'tarefa automática' }] } },
+    ),
+  );
   fs.mkdirSync(codexDir, { recursive: true });
   fs.writeFileSync(
     path.join(codexDir, `rollout-2026-11-02T09-00-00-${CODEX_SESSION}.jsonl`),
@@ -113,6 +128,7 @@ before(async () => {
       CLAUDE_BIN: path.join(here, 'fakes/claude.mjs'),
       CODEX_BIN: path.join(here, 'fakes/codex.mjs'),
       ALLMYAGENTS_CLAUDE_HOME: claudeHome,
+      ALLMYAGENTS_IMPORT_ALLOW_TMP: '1', // os projetos de teste ficam em /tmp
       ALLMYAGENTS_CODEX_HOME: codexHome,
       // credencial "do servidor" que NÃO pode vazar para contas isoladas
       CLAUDE_CODE_OAUTH_TOKEN: 'token-do-servidor',
@@ -273,6 +289,11 @@ test('importação automática de projetos e conversas criados fora da plataform
     ['system', 'user', 'tool', 'assistant'],
   );
   assert.equal(xitems[2].tool!.output, 'ok 3 testes');
+
+  // sessões automáticas ficaram de fora
+  assert.ok(!data.threads.some((t) => t.title === 'Scheduled routine: Check in'), 'sessão automática do Claude foi importada');
+  assert.ok(!data.threads.some((t) => t.title === 'tarefa automática'), 'codex exec foi importado');
+  assert.equal(data.threads.filter((t) => t.projectId === term.id).length, 1);
 
   // varrer de novo não duplica nada
   await call('/api/import/scan', { body: {} });

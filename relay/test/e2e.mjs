@@ -92,6 +92,7 @@ try {
       ALLMYAGENTS_DATA: path.join(tmp, 'host'),
       ALLMYAGENTS_DESKTOP_TOKEN: 'tok',
       ALLMYAGENTS_CLAUDE_HOME: path.join(tmp, 'claudehome'),
+      ALLMYAGENTS_IMPORT_ALLOW_TMP: '1',
       ALLMYAGENTS_CODEX_HOME: path.join(tmp, 'codexhome'),
       CLAUDE_BIN: path.join(fakes, 'claude.mjs'),
       CODEX_BIN: path.join(fakes, 'codex.mjs'),

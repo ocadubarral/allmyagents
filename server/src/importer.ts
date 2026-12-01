@@ -40,6 +40,7 @@ interface FileMeta {
 }
 
 interface ImportState {
+  rules?: number;
   files: Record<string, FileMeta>;
   ignoredPaths: string[];
   ignoredSessions: string[];
@@ -54,12 +55,39 @@ interface Parsed {
   userMessages: number;
   firstTs: number;
   lastTs: number;
+  /** criada por um programa/rotina, não por uma pessoa */
+  automated: boolean;
 }
 
 const samePath = (a: string, b: string) =>
   process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
 
 const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
+
+/** muda quando as regras de importação mudam: força reler todos os arquivos uma vez */
+const RULES_VERSION = 2;
+
+/**
+ * De onde a sessão do Claude Code veio. Conversas de pessoas: terminal (cli), VS Code,
+ * Claude Desktop… Automáticas: programas usando o SDK, Cowork/rotinas agendadas (local-agent)
+ * e servidores MCP.
+ */
+const AUTOMATED_CLAUDE = /^(sdk|local-agent|mcp)/;
+
+/** Pastas temporárias (macOS /var/folders/…/T, /tmp, %TEMP% no Windows). */
+export function isTempDir(dir: string) {
+  if (process.env.ALLMYAGENTS_IMPORT_ALLOW_TMP === '1') return false;
+  const p = path.resolve(dir);
+  const tmp = path.resolve(os.tmpdir());
+  const norm = (x: string) => (process.platform === 'win32' ? x.toLowerCase() : x);
+  return (
+    norm(p) === norm(tmp) ||
+    norm(p).startsWith(norm(tmp) + path.sep) ||
+    /^\/(private\/)?var\/folders\//.test(p) ||
+    /^\/(private\/)?tmp(\/|$)/.test(p) ||
+    /\\AppData\\Local\\Temp(\\|$)/i.test(p)
+  );
+}
 
 export class Importer {
   private file: string;
@@ -83,6 +111,10 @@ export class Importer {
     this.state.files ??= {};
     this.state.ignoredPaths ??= [];
     this.state.ignoredSessions ??= [];
+    if (this.state.rules !== RULES_VERSION) {
+      this.state.files = {}; // regras novas: relê tudo (e limpa o que não deveria ter entrado)
+      this.state.rules = RULES_VERSION;
+    }
   }
 
   private save() {
@@ -241,6 +273,11 @@ export class Importer {
     if (!parsed || !parsed.cwd || parsed.userMessages === 0) return;
 
     const existing = this.threadFor(src.agent, parsed.sessionId);
+    if (parsed.automated || isTempDir(parsed.cwd)) {
+      if (existing) this.removeImported(existing);
+      this.state.files[file].userMessages = 0; // não conta como conversa
+      return;
+    }
     if (existing) {
       // só acompanha o arquivo enquanto a conversa não foi usada pela plataforma
       if (existing.syncFromFile && existing.status !== 'running') {
@@ -280,13 +317,25 @@ export class Importer {
     }
   }
 
+  /** Retira uma conversa importada que não deveria estar aqui (nunca usada pela plataforma). */
+  private removeImported(t: Thread) {
+    if (!t.importedFrom || !t.syncFromFile) return;
+    this.store.deleteThread(t.id);
+    this.bus.emit({ type: 'thread.delete', id: t.id });
+    const project = this.store.project(t.projectId);
+    if (project && !this.store.threads.some((x) => x.projectId === project.id)) {
+      this.store.deleteProject(project.id);
+      this.bus.emit({ type: 'project.delete', id: project.id });
+    }
+  }
+
   private projectFor(cwd: string, agent: AgentKind): Project {
     const found = this.store.projects.find((p) => samePath(p.path, cwd));
     if (found) return found;
     const now = Date.now();
     const project: Project = {
       id: newId('p_'),
-      name: path.basename(path.resolve(cwd)) || cwd,
+      name: samePath(cwd, os.homedir()) ? 'Pasta pessoal' : path.basename(path.resolve(cwd)) || cwd,
       path: path.resolve(cwd),
       defaults: {
         agent,
@@ -409,7 +458,15 @@ const titleFrom = (text: string) => {
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'Conversa importada';
 };
 
-function finish(sessionId: string, cwd: string | null, title: string | null, items: ChatItem[], userMessages: number, mtime: number): Parsed {
+function finish(
+  sessionId: string,
+  cwd: string | null,
+  title: string | null,
+  items: ChatItem[],
+  userMessages: number,
+  mtime: number,
+  automated: boolean,
+): Parsed {
   const firstUser = items.find((i) => i.kind === 'user');
   return {
     sessionId,
@@ -419,6 +476,7 @@ function finish(sessionId: string, cwd: string | null, title: string | null, ite
     userMessages,
     firstTs: items[0]?.ts ?? mtime,
     lastTs: items.at(-1)?.ts ?? mtime,
+    automated,
   };
 }
 
@@ -430,10 +488,12 @@ export function parseClaude(file: string): Parsed {
   let cwd: string | null = null;
   let title: string | null = null;
   let userMessages = 0;
+  let entrypoint: string | null = null;
   const sessionId = path.basename(file, '.jsonl');
 
   for (const l of lines) {
     if (!cwd && typeof l.cwd === 'string') cwd = l.cwd;
+    if (!entrypoint && typeof l.entrypoint === 'string') entrypoint = l.entrypoint;
     if (l.type === 'custom-title' && l.customTitle) title = l.customTitle;
     else if (l.type === 'summary' && l.summary && !title) title = l.summary;
     if (l.isSidechain) continue;
@@ -476,7 +536,7 @@ export function parseClaude(file: string): Parsed {
       });
     }
   }
-  return finish(sessionId, cwd, title, items, userMessages, mtime);
+  return finish(sessionId, cwd, title, items, userMessages, mtime, !!entrypoint && AUTOMATED_CLAUDE.test(entrypoint));
 }
 
 export function parseCodex(file: string): Parsed {
@@ -487,6 +547,7 @@ export function parseCodex(file: string): Parsed {
   let cwd: string | null = null;
   let sessionId = path.basename(file, '.jsonl').slice(-36);
   let userMessages = 0;
+  let automated = false;
 
   lines.forEach((l, n) => {
     const p = l.payload ?? {};
@@ -494,6 +555,8 @@ export function parseCodex(file: string): Parsed {
     if (l.type === 'session_meta') {
       if (p.id) sessionId = p.id;
       if (p.cwd && !cwd) cwd = p.cwd;
+      // `codex exec` (programas e automações); conversas de pessoas vêm da CLI/IDE
+      automated = p.source === 'exec' || p.originator === 'codex_exec';
       return;
     }
     if (l.type === 'turn_context' && p.cwd && !cwd) cwd = p.cwd;
@@ -530,7 +593,7 @@ export function parseCodex(file: string): Parsed {
       if (item?.tool) item.tool = { ...item.tool, output: truncate(out, 4000) };
     }
   });
-  return finish(sessionId, cwd, null, items, userMessages, mtime);
+  return finish(sessionId, cwd, null, items, userMessages, mtime, automated);
 }
 
 function withHeader(threadId: string, agent: AgentKind, parsed: Parsed): ChatItem[] {
