@@ -366,6 +366,9 @@ test('importação automática de projetos e conversas criados fora da plataform
   items = (await call<ChatItem[]>(`/api/threads/${ct.id}/items`)).data;
   assert.equal(items.at(-1)!.text, 'Agora traduza para inglês');
   assert.ok(events.some((e) => e.type === 'items.replace' && e.threadId === ct.id));
+  // a busca acha a conversa por uma palavra que só aparece dentro dela
+  const inside = (await call<any[]>('/api/import/search?q=traduza%20ingl%C3%AAs')).data;
+  assert.ok(inside.some((f) => f.sessionId === CLAUDE_SESSION && f.match === 'conteúdo' && f.status === 'importada'), JSON.stringify(inside));
 
   // um projeto novo criado no terminal aparece sozinho
   const novo = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-novo-'));

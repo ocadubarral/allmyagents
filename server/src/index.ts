@@ -565,7 +565,7 @@ app.post(
 );
 app.get(
   '/api/import/search',
-  h((req) => importer.search(String(req.query.q ?? ''))),
+  h(async (req) => importer.search(String(req.query.q ?? ''))),
 );
 app.post(
   '/api/import/force',

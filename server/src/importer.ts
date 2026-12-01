@@ -580,32 +580,65 @@ export class Importer {
     }
   }
 
-  /** Procura uma conversa (título, primeira mensagem ou pasta) e diz por que está ou não na lista. */
-  search(q: string) {
+  /**
+   * Procura uma conversa pelo título, pela pasta ou por qualquer palavra dentro dela, e diz se
+   * está na lista ou por que ficou de fora. Primeiro os títulos; depois o conteúdo dos arquivos.
+   */
+  async search(q: string) {
     const needle = q.trim().toLowerCase();
     if (needle.length < 2) return [];
-    const out: { agent: AgentKind; sessionId: string; title: string; folder: string; origin?: string; status: string; reason?: string; threadId?: string }[] = [];
-    for (const m of Object.values(this.state.files)) {
-      if (!m.cwd || m.userMessages === 0) continue;
-      const hay = `${m.title ?? ''} ${m.firstKey ?? ''} ${m.cwd}`.toLowerCase();
-      if (!hay.includes(needle)) continue;
+    type Hit = { agent: AgentKind; sessionId: string; title: string; folder: string; origin?: string; status: string; reason?: string; threadId?: string; match: 'título' | 'conteúdo' };
+    const out: Hit[] = [];
+    const seen = new Set<string>();
+    const describe = (m: FileMeta, match: Hit['match']): Hit => {
       const thread = this.threadFor(m.agent, m.sessionId);
-      let status = 'importada';
       let reason: string | undefined;
       if (!thread) {
-        status = 'fora';
         reason = m.automated
           ? `criada por um programa (${m.origin ?? 'automação'})`
           : this.repeatedFn(m)
             ? 'parece de robô: várias conversas nessa pasta começam com o mesmo texto'
-            : isTempDir(m.cwd)
+            : isTempDir(m.cwd!)
               ? 'está numa pasta temporária'
               : this.state.ignoredSessions.includes(sessionKey(m.agent, m.sessionId)) || this.state.ignoredPaths.some((p) => samePath(p, projectRootFor(m.cwd!)))
                 ? 'você ocultou o projeto ou a conversa'
                 : 'ainda não verificada';
       }
-      out.push({ agent: m.agent, sessionId: m.sessionId, title: m.title ?? m.firstKey ?? m.sessionId, folder: m.cwd, origin: m.origin, status, reason, threadId: thread?.id });
-      if (out.length >= 30) break;
+      return {
+        agent: m.agent,
+        sessionId: m.sessionId,
+        title: thread?.title ?? m.title ?? m.firstKey ?? m.sessionId,
+        folder: m.cwd!,
+        origin: m.origin,
+        status: thread ? 'importada' : 'fora',
+        reason,
+        threadId: thread?.id,
+        match,
+      };
+    };
+    const entries = Object.entries(this.state.files).filter(([, m]) => m.cwd && m.userMessages > 0);
+    // 1) título, primeira mensagem ou pasta
+    for (const [, m] of entries) {
+      const thread = this.threadFor(m.agent, m.sessionId);
+      const hay = `${thread?.title ?? ''} ${m.title ?? ''} ${m.firstKey ?? ''} ${m.cwd}`.toLowerCase();
+      if (hay.includes(needle)) {
+        out.push(describe(m, 'título'));
+        seen.add(m.sessionId);
+      }
+    }
+    // 2) dentro das conversas (mais recentes primeiro)
+    const words = needle.split(/\s+/).filter(Boolean);
+    const recent = entries.filter(([, m]) => !seen.has(m.sessionId)).sort((a, b) => b[1].mtimeMs - a[1].mtimeMs);
+    for (const [file, m] of recent) {
+      if (out.length >= 40) break;
+      let text: string;
+      try {
+        text = fs.readFileSync(file, 'utf8').toLowerCase();
+      } catch {
+        continue;
+      }
+      if (words.every((w) => text.includes(w))) out.push(describe(m, 'conteúdo'));
+      await new Promise((r) => setImmediate(r));
     }
     return out;
   }

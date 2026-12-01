@@ -12,31 +12,40 @@ interface Found {
   folder: string;
   status: 'importada' | 'fora';
   reason?: string;
+  threadId?: string;
+  match?: 'título' | 'conteúdo';
 }
 
 /** Busca nas conversas da lista e, para o que não está nela, nos arquivos do computador. */
 function SearchResults({ query, onPick }: { query: string; onPick: () => void }) {
   const { state } = useAppState();
   const q = query.toLowerCase();
-  const inList = Object.values(state.threads)
-    .filter((t) => t.title.toLowerCase().includes(q) || state.projects[t.projectId]?.name.toLowerCase().includes(q))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 40);
+  const byTitle = Object.values(state.threads).filter(
+    (t) => t.title.toLowerCase().includes(q) || state.projects[t.projectId]?.name.toLowerCase().includes(q),
+  );
   const [outside, setOutside] = useState<(Found & { hostId: string })[]>([]);
+  const [byContent, setByContent] = useState<string[]>([]);
+  const [searching, setSearching] = useState(true);
   const [bringing, setBringing] = useState('');
 
   useEffect(() => {
     let cancel = false;
     const t = setTimeout(async () => {
       const hosts = state.hosts.filter((h) => h.online);
-      const all = await Promise.all(
-        hosts.map((h) =>
-          hostApi<Found[]>(h.id, `/api/import/search?q=${encodeURIComponent(query)}`)
-            .then((r) => r.filter((f) => f.status === 'fora').map((f) => ({ ...f, hostId: h.id })))
-            .catch(() => []),
-        ),
-      );
-      if (!cancel) setOutside(all.flat());
+      setSearching(true);
+      const all = (
+        await Promise.all(
+          hosts.map((h) =>
+            hostApi<Found[]>(h.id, `/api/import/search?q=${encodeURIComponent(query)}`)
+              .then((r) => r.map((f) => ({ ...f, hostId: h.id })))
+              .catch(() => []),
+          ),
+        )
+      ).flat();
+      if (cancel) return;
+      setOutside(all.filter((f) => f.status === 'fora'));
+      setByContent(all.filter((f) => f.status === 'importada' && f.threadId).map((f) => f.threadId!));
+      setSearching(false);
     }, 300);
     return () => {
       cancel = true;
@@ -59,9 +68,18 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
     }
   };
 
+  const titleIds = new Set(byTitle.map((t) => t.id));
+  const inList = [
+    ...byTitle.sort((a, b) => b.updatedAt - a.updatedAt),
+    ...byContent.filter((id) => !titleIds.has(id)).map((id) => state.threads[id]).filter(Boolean),
+  ].slice(0, 40);
+  const contentIds = new Set(byContent.filter((id) => !titleIds.has(id)));
+
   return (
     <nav className="project-list search-results">
-      {inList.length === 0 && outside.length === 0 && <p className="muted small pad">Nada encontrado para “{query}”.</p>}
+      {inList.length === 0 && outside.length === 0 && (
+        <p className="muted small pad">{searching ? 'Procurando dentro das conversas…' : `Nada encontrado para “${query}”.`}</p>
+      )}
       {inList.length > 0 && (
         <ul className="thread-list flat">
           {inList.map((t) => (
@@ -70,7 +88,10 @@ function SearchResults({ query, onPick }: { query: string; onPick: () => void })
                 <StatusDot status={t.status} />
                 <span className="thread-title">
                   {t.title}
-                  <span className="muted tiny block">{state.projects[t.projectId]?.name}</span>
+                  <span className="muted tiny block">
+                    {state.projects[t.projectId]?.name}
+                    {contentIds.has(t.id) ? ` · contém “${query}”` : ''}
+                  </span>
                 </span>
                 <span className="muted tiny">{timeAgo(t.updatedAt)}</span>
               </a>
