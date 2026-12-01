@@ -295,6 +295,22 @@ test('importação automática de projetos e conversas criados fora da plataform
   assert.ok(!data.threads.some((t) => t.title === 'tarefa automática'), 'codex exec foi importado');
   assert.equal(data.threads.filter((t) => t.projectId === term.id).length, 1);
 
+  // robô que abre várias conversas com o mesmo texto: fica de fora, mesmo vindo do terminal
+  const bot = fs.mkdtempSync(path.join(os.tmpdir(), 'ama-bot-'));
+  const botDir = path.join(claudeHome, 'projects', bot.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(botDir, { recursive: true });
+  for (let i = 0; i < 3; i++) {
+    const id = `5555555${i}-2222-4333-8444-555555555555`;
+    fs.writeFileSync(
+      path.join(botDir, `${id}.jsonl`),
+      jl({ cwd: bot, sessionId: id, entrypoint: 'cli', type: 'user', uuid: `b${i}`, timestamp: '2026-11-06T10:00:00Z', message: { role: 'user', content: "[You were just added to the user's account, with your job being X]" } }),
+    );
+  }
+  await call('/api/import/scan', { body: {} });
+  data = (await call<Bootstrap>('/api/bootstrap')).data;
+  assert.ok(!data.projects.some((p) => same(p.path, bot)), 'conversas repetidas de robô foram importadas');
+  fs.rmSync(bot, { recursive: true, force: true });
+
   // varrer de novo não duplica nada
   await call('/api/import/scan', { body: {} });
   assert.equal((await call<Bootstrap>('/api/bootstrap')).data.threads.length, data.threads.length);

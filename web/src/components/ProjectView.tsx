@@ -40,7 +40,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
     if (path?.trim()) void patch({ path });
   };
   const remove = async () => {
-    if (!confirm(`Remover o projeto "${project.name}" e suas conversas da plataforma?\n\nOs arquivos em ${project.path} NÃO são apagados.`)) return;
+    if (!confirm(`Ocultar o projeto "${project.name}"?\n\nEle some da lista e não volta sozinho. Nada em ${project.path} é apagado.`)) return;
     await hostApi(project.hostId, `/api/projects/${project.id}`, { method: 'DELETE' }).catch((e) => alert(errMsg(e)));
     go('/');
   };
@@ -95,7 +95,7 @@ export function ProjectView({ projectId, onMenu }: { projectId: string; onMenu: 
               Mudar pasta
             </button>
             <button className="btn danger" onClick={remove}>
-              Remover da plataforma
+              Ocultar projeto
             </button>
           </div>
         </section>

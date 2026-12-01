@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
-import { errMsg } from '../api.ts';
+import { errMsg, hostApi } from '../api.ts';
 import { go, useAppState, type Route } from '../state.tsx';
-import { AgentBadge, FolderIcon, GearIcon, newThread, platformLabel, PlusIcon, StatusDot, timeAgo } from './ui.tsx';
+import { FolderIcon, GearIcon, HideIcon, newThread, platformLabel, PlusIcon, StatusDot, timeAgo } from './ui.tsx';
 import { NewProjectDialog } from './NewProjectDialog.tsx';
 import type { Host, Project, Thread } from '../../../shared/types.ts';
 
 export function Sidebar({ route }: { route: Route }) {
   const { state } = useAppState();
   const [creating, setCreating] = useState(false);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // projetos começam recolhidos; o aberto fica expandido
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const threadsByProject = useMemo(() => {
     const map: Record<string, Thread[]> = {};
@@ -30,25 +31,38 @@ export function Sidebar({ route }: { route: Route }) {
   const multi = state.hosts.length > 1;
   const noProjects = !Object.keys(state.projects).length;
 
+  const hideProject = (p: Project) => {
+    if (!confirm(`Ocultar o projeto "${p.name}"?\n\nEle some da lista e não volta sozinho. Nada é apagado do seu computador.`)) return;
+    hostApi(p.hostId, `/api/projects/${p.id}`, { method: 'DELETE' })
+      .then(() => activeProjectId === p.id && go('/'))
+      .catch((e) => alert(errMsg(e)));
+  };
+
   const renderProject = (p: Project, offline: boolean) => {
     const threads = threadsByProject[p.id] ?? [];
-    const isCollapsed = collapsed[p.id] ?? false;
+    const isCollapsed = !(expanded[p.id] ?? activeProjectId === p.id);
     const running = threads.some((t) => t.status === 'running');
     return (
       <div key={p.id} className={`project ${activeProjectId === p.id ? 'active' : ''} ${offline ? 'offline' : ''}`}>
         <div className="project-row">
-          <button className="chevron" onClick={() => setCollapsed((c) => ({ ...c, [p.id]: !isCollapsed }))} aria-label={isCollapsed ? 'Expandir' : 'Recolher'}>
+          <button className="chevron" onClick={() => setExpanded((c) => ({ ...c, [p.id]: isCollapsed }))} aria-label={isCollapsed ? 'Expandir' : 'Recolher'}>
             {isCollapsed ? '▸' : '▾'}
           </button>
           <a className="project-name" href={`#/p/${p.id}`} title={p.path}>
             <FolderIcon />
             <span>{p.name}</span>
             {running && <span className="status-dot running" />}
+            {isCollapsed && threads.length > 0 && <span className="count">{threads.length}</span>}
           </a>
           {!offline && (
-            <button className="icon-btn small" title="Nova conversa" onClick={() => newThread(p).catch((e) => alert(errMsg(e)))}>
-              <PlusIcon />
-            </button>
+            <>
+              <button className="icon-btn small row-action" title="Ocultar projeto" onClick={() => hideProject(p)}>
+                <HideIcon />
+              </button>
+              <button className="icon-btn small" title="Nova conversa" onClick={() => newThread(p).catch((e) => alert(errMsg(e)))}>
+                <PlusIcon />
+              </button>
+            </>
           )}
         </div>
         {!isCollapsed && (
@@ -58,7 +72,6 @@ export function Sidebar({ route }: { route: Route }) {
                 <a href={`#/t/${t.id}`} className={route.name === 'thread' && route.id === t.id ? 'active' : ''}>
                   <StatusDot status={t.status} />
                   <span className="thread-title">{t.title}</span>
-                  <AgentBadge agent={t.settings.agent} short />
                   <span className="muted tiny">{timeAgo(t.updatedAt)}</span>
                 </a>
               </li>

@@ -37,7 +37,17 @@ interface FileMeta {
   root: string;
   accountId: string | null;
   userMessages: number;
+  /** início da primeira mensagem (para reconhecer robôs que repetem o mesmo texto) */
+  firstKey?: string;
+  automated?: boolean;
 }
+
+/** 3+ conversas na mesma pasta começando com o mesmo texto longo: é um robô/automação. */
+const REPEAT_MIN = 3;
+const firstKeyOf = (text: string | undefined) => {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 120);
+  return t.length >= 25 ? t : undefined;
+};
 
 interface ImportState {
   rules?: number;
@@ -65,7 +75,7 @@ const samePath = (a: string, b: string) =>
 const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
 
 /** muda quando as regras de importação mudam: força reler todos os arquivos uma vez */
-const RULES_VERSION = 2;
+const RULES_VERSION = 3;
 
 /**
  * De onde a sessão do Claude Code veio. Conversas de pessoas: terminal (cli), VS Code,
@@ -206,6 +216,10 @@ export class Importer {
 
   private async doScan() {
     const seen = new Set<string>();
+    const changed: { src: Source; file: string; parsed: Parsed | null }[] = [];
+    const unchanged: { src: Source; file: string }[] = [];
+
+    // 1) lê o que mudou
     for (const src of this.sources()) {
       for (const file of this.listFiles(src)) {
         seen.add(file);
@@ -216,22 +230,45 @@ export class Importer {
           continue;
         }
         const prev = this.state.files[file];
-        const changed = !prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size;
-        // sessão nova ou alterada agora há pouco enquanto a plataforma roda um agente: pode ser dela
-        if (changed && this.isBusy() && Date.now() - st.mtimeMs < FRESH_MS) continue;
-        if (!changed) {
-          // mesmo sem mudanças, pode faltar a conversa (ex.: foi criada antes de uma conta existir)
-          if (prev.userMessages > 0 && prev.cwd && !this.threadFor(prev.agent, prev.sessionId) && this.wanted(prev.agent, prev.sessionId, prev.cwd)) {
-            this.process(src, file, st);
-          }
+        const isChanged = !prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size;
+        if (!isChanged) {
+          unchanged.push({ src, file });
           continue;
         }
-        this.process(src, file, st);
-        // cede a vez para não travar o servidor em históricos grandes
-        await new Promise((r) => setImmediate(r));
+        // sessão alterada agora há pouco enquanto a plataforma roda um agente: pode ser dela
+        if (this.isBusy() && Date.now() - st.mtimeMs < FRESH_MS) continue;
+        changed.push({ src, file, parsed: this.parse(src, file, st) });
+        await new Promise((r) => setImmediate(r)); // não travar o servidor em históricos grandes
       }
     }
     for (const f of Object.keys(this.state.files)) if (!seen.has(f)) delete this.state.files[f];
+
+    // 2) textos de abertura repetidos na mesma pasta = robô
+    const counts = new Map<string, number>();
+    for (const m of Object.values(this.state.files)) {
+      if (m.firstKey && m.cwd) counts.set(`${m.cwd}|${m.firstKey}`, (counts.get(`${m.cwd}|${m.firstKey}`) ?? 0) + 1);
+    }
+    const repeated = (m: FileMeta) => !!m.firstKey && !!m.cwd && (counts.get(`${m.cwd}|${m.firstKey}`) ?? 0) >= REPEAT_MIN;
+
+    // 3) decide
+    for (const { src, file, parsed } of changed) this.apply(src, file, parsed, repeated(this.state.files[file]));
+    for (const { src, file } of unchanged) {
+      const m = this.state.files[file];
+      if (!m.cwd || m.userMessages === 0) continue;
+      const existing = this.threadFor(m.agent, m.sessionId);
+      if (m.automated || repeated(m) || isTempDir(m.cwd)) {
+        if (existing) this.removeImported(existing);
+      } else if (!existing && this.wanted(m.agent, m.sessionId, m.cwd)) {
+        // pode faltar a conversa (ex.: foi criada antes de uma conta existir)
+        let st: fs.Stats;
+        try {
+          st = fs.statSync(file);
+        } catch {
+          continue;
+        }
+        this.apply(src, file, this.parse(src, file, st), false);
+      }
+    }
     this.state.lastScanAt = Date.now();
     this.save();
   }
@@ -252,7 +289,7 @@ export class Importer {
     );
   }
 
-  private process(src: Source, file: string, st: fs.Stats) {
+  private parse(src: Source, file: string, st: fs.Stats): Parsed | null {
     let parsed: Parsed | null;
     try {
       parsed = src.agent === 'claude' ? parseClaude(file) : parseCodex(file);
@@ -269,13 +306,17 @@ export class Importer {
       root: src.root,
       accountId: src.accountId,
       userMessages: parsed?.userMessages ?? 0,
+      firstKey: firstKeyOf(parsed?.items.find((i) => i.kind === 'user')?.text),
+      automated: parsed?.automated ?? false,
     };
-    if (!parsed || !parsed.cwd || parsed.userMessages === 0) return;
+    return parsed;
+  }
 
+  private apply(src: Source, file: string, parsed: Parsed | null, repeated: boolean) {
+    if (!parsed || !parsed.cwd || parsed.userMessages === 0) return;
     const existing = this.threadFor(src.agent, parsed.sessionId);
-    if (parsed.automated || isTempDir(parsed.cwd)) {
+    if (parsed.automated || repeated || isTempDir(parsed.cwd)) {
       if (existing) this.removeImported(existing);
-      this.state.files[file].userMessages = 0; // não conta como conversa
       return;
     }
     if (existing) {
@@ -413,7 +454,7 @@ export class Importer {
   }
 
   status(): ImportStatus {
-    const sessions = Object.values(this.state.files).filter((m) => m.userMessages > 0);
+    const sessions = Object.values(this.state.files).filter((m) => m.userMessages > 0 && !m.automated);
     return {
       enabled: this.enabled,
       lastScanAt: this.state.lastScanAt,

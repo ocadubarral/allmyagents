@@ -25,7 +25,7 @@ export function HomeView({ onMenu }: { onMenu: () => void }) {
   const steps = [
     {
       done: installed.length > 0,
-      title: 'Agentes instalados no servidor',
+      title: 'Agentes instalados',
       detail: installed.length
         ? installed.map((c) => `${c.label} ${c.version ?? ''}`).join(' · ')
         : 'Instale o Claude Code (npm i -g @anthropic-ai/claude-code) e/ou o Codex (npm i -g @openai/codex).',

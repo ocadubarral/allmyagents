@@ -6,7 +6,7 @@
  * - A janela abre a interface: a da nuvem, se este computador estiver conectado a ela
  *   (todos os seus computadores numa tela só), ou a local.
  */
-const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, nativeTheme, shell, utilityProcess } = require('electron');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -195,6 +195,12 @@ async function loadUi() {
   await win.loadURL(`${localUrl()}/api/auth/desktop?token=${desktopToken}`);
 }
 
+function titleBarColors() {
+  return nativeTheme.shouldUseDarkColors
+    ? { color: '#0f1115', symbolColor: '#e8eaf0', height: 56 }
+    : { color: '#f7f7f9', symbolColor: '#16181d', height: 56 };
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -205,8 +211,13 @@ function createWindow() {
     backgroundColor: '#0f1115',
     show: false,
     autoHideMenuBar: true,
+    // sem a barra de título do sistema: a interface ocupa a janela toda
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } } : {}),
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarColors() } : {}),
     webPreferences: { contextIsolation: true, sandbox: true },
   });
+  // Windows: os botões da janela acompanham o tema claro/escuro
+  if (process.platform === 'win32') nativeTheme.on('updated', () => win?.setTitleBarOverlay(titleBarColors()));
 
   // links externos (login do Claude/ChatGPT, GitHub…) abrem no navegador padrão
   win.webContents.setWindowOpenHandler(({ url }) => {
