@@ -1495,3 +1495,39 @@ html:has(.win-controls:hover) .sidebar-head .brand {
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
+
+/* ---------- busca na barra lateral ---------- */
+.sidebar-search {
+  padding: 0 12px 8px;
+}
+.sidebar-search input {
+  padding: 7px 10px;
+  font-size: 14px;
+}
+.thread-list.flat {
+  padding-left: 0;
+}
+.thread-title .block {
+  display: block;
+}
+.search-results .outside {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.outside-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13.5px;
+}
+.outside-main > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foot-link .version.updating {
+  color: var(--accent);
+}

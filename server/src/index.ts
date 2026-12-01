@@ -14,6 +14,7 @@ import { Accounts } from './accounts.ts';
 import { Runner } from './runner.ts';
 import { Importer } from './importer.ts';
 import { RelayClient } from './relay-client.ts';
+import { SelfUpdater } from './self-update.ts';
 import { getCatalogs } from './agents/catalog.ts';
 import type { AccessLevel, AgentKind, ClientMessage, Host, Project, Thread, ThreadSettings } from '../../shared/types.ts';
 
@@ -39,6 +40,7 @@ const accounts = new Accounts(store, bus);
 const runner = new Runner(store, bus, accounts);
 const importer = new Importer(store, bus, () => runner.busy);
 runner.setImporter(importer);
+const selfUpdater = new SelfUpdater(bus);
 /** segredo que só a conexão com a nuvem (neste mesmo processo) conhece */
 const internalSecret = crypto.randomBytes(32).toString('hex');
 const relay = new RelayClient(config.dataDir, bus, config.port, internalSecret);
@@ -191,6 +193,7 @@ app.get(
   '/api/bootstrap',
   h(async () => ({
     version: APP_VERSION,
+    app: selfUpdater.status(),
     projects: store.projects.map((p) => ({ ...p, exists: fs.existsSync(p.path) })),
     threads: store.threads,
     accounts: accounts.list(),
@@ -536,6 +539,17 @@ app.post(
   }),
 );
 
+// ---------- atualização do app ----------
+
+app.get(
+  '/api/app/status',
+  h(() => selfUpdater.status()),
+);
+app.post(
+  '/api/app/check',
+  h(() => selfUpdater.check()),
+);
+
 // ---------- importação automática ----------
 
 app.get(
@@ -692,6 +706,7 @@ async function start() {
     if (auth.needsSetup) console.log('  Primeiro acesso: abra o endereço acima e crie sua senha.\n');
     importer.start();
     relay.start();
+    selfUpdater.start(() => runner.busy);
     if (importer.enabled) console.log(`  Importando sessões de ${importer.claudeHome} e ${importer.codexHome}`);
     void getCatalogs().then((c) =>
       c.forEach((x) => console.log(`  ${x.label}: ${x.available ? x.version : `não encontrado (${x.bin})`}`)),

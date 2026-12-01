@@ -16,6 +16,10 @@ export const config = {
   webDist: process.env.ALLMYAGENTS_WEB_DIST ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
   /** token que o app desktop usa para entrar sem senha (só aceito em 127.0.0.1) */
   desktopToken: process.env.ALLMYAGENTS_DESKTOP_TOKEN,
+  /** servidor aceita só conexões deste computador (é o caso do app desktop) */
+  get loopbackOnly() {
+    return ['127.0.0.1', 'localhost', '::1'].includes(this.host);
+  },
   /** Duração da sessão de um dispositivo conectado. */
   sessionTtlMs: 1000 * 60 * 60 * 24 * 30,
 };

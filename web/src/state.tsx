@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import { api, hostApi } from './api.ts';
-import type { Account, AgentCatalog, Bootstrap, ChatItem, ClientMessage, Host, Project, ServerEvent, Thread } from '../../shared/types.ts';
+import type { Account, AgentCatalog, AppStatus, Bootstrap, ChatItem, ClientMessage, Host, Project, ServerEvent, Thread } from '../../shared/types.ts';
 
 /**
  * Estado da interface. Ela pode estar falando com um computador só (servidor local / app desktop)
@@ -17,6 +17,8 @@ export interface State {
   catalogs: Record<string, AgentCatalog[]>;
   /** versão do app em cada computador */
   versions: Record<string, string>;
+  /** atualização do app em cada computador */
+  appStatus: Record<string, AppStatus>;
   /** itens carregados por conversa (só das que foram abertas) */
   items: Record<string, ChatItem[]>;
   drafts: Record<string, string>;
@@ -57,6 +59,7 @@ function reducer(s: State, a: Action): State {
         accounts: replaceHost(s.accounts, a.hostId, a.data.accounts),
         catalogs: { ...s.catalogs, [a.hostId]: a.data.catalogs },
         versions: a.data.version ? { ...s.versions, [a.hostId]: a.data.version } : s.versions,
+        appStatus: a.data.app ? { ...s.appStatus, [a.hostId]: a.data.app } : s.appStatus,
       };
     case 'connected':
       return { ...s, connected: a.value };
@@ -82,6 +85,8 @@ function reducer(s: State, a: Action): State {
           return { ...s, accounts: without(s.accounts, e.id) };
         case 'catalog':
           return { ...s, catalogs: { ...s.catalogs, [h]: e.catalogs } };
+        case 'app.status':
+          return { ...s, appStatus: { ...s.appStatus, [h]: e.status } };
         case 'draft':
           return { ...s, drafts: { ...s.drafts, [e.threadId]: e.text } };
         case 'items.replace':
@@ -118,6 +123,7 @@ const initial: State = {
   accounts: {},
   catalogs: {},
   versions: {},
+  appStatus: {},
   items: {},
   drafts: {},
   loginOutput: {},
@@ -142,10 +148,18 @@ export function StateProvider({ children, cloud, onRevoked }: { children: ReactN
   /** computadores cujo estado já foi carregado nesta conexão */
   const loaded = useRef(new Set<string>());
 
+  const seenVersion = useRef<Record<string, string>>({});
   const loadHost = useCallback(async (hostId: string) => {
     loaded.current.add(hostId);
     try {
       const data = await hostApi<Bootstrap>(hostId, '/api/bootstrap');
+      const before = seenVersion.current[hostId];
+      if (data.version) seenVersion.current[hostId] = data.version;
+      // a interface veio deste mesmo computador e ele foi atualizado: carrega a interface nova
+      if (before && data.version && before !== data.version && hostId === 'local') {
+        location.reload();
+        return;
+      }
       dispatch({ type: 'bootstrap', hostId, data });
     } catch {
       loaded.current.delete(hostId);

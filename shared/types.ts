@@ -133,6 +133,7 @@ export interface DeviceSession {
 export interface Bootstrap {
   /** versão do app (pacote em uso) */
   version?: string;
+  app?: AppStatus;
   projects: Project[];
   threads: Thread[];
   accounts: Account[];
@@ -152,7 +153,19 @@ export type ServerEvent =
   | { type: 'account.delete'; id: string }
   | { type: 'login.output'; accountId: string; line: string }
   | { type: 'login.done'; accountId: string; ok: boolean }
-  | { type: 'catalog'; catalogs: AgentCatalog[] };
+  | { type: 'catalog'; catalogs: AgentCatalog[] }
+  | { type: 'app.status'; status: AppStatus };
+
+/** Atualização do app (quando roda dentro do app desktop). */
+export interface AppStatus {
+  version: string;
+  latest?: string;
+  state: 'idle' | 'checking' | 'downloading' | 'waiting' | 'restarting' | 'needs-app' | 'error';
+  error?: string;
+  checkedAt?: number;
+  /** este computador consegue se atualizar sozinho (app desktop) */
+  canUpdate: boolean;
+}
 
 /** Um computador que roda os agentes (o próprio servidor local ou um conectado à nuvem). */
 export interface Host {

@@ -113,6 +113,7 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
           </div>
         </section>
 
+        <UpdatesSection />
         <ComputersSection cloud={cloud} />
         {online.map((h) => (
           <ImportSection key={`imp-${h.id}`} host={h} multi={multi} />
@@ -120,7 +121,8 @@ export function SettingsView({ onMenu }: { onMenu: () => void }) {
         {online.map((h) => (
           <AgentsSection key={`ag-${h.id}`} host={h} multi={multi} />
         ))}
-        <DevicesSection />
+        {/* no app desktop o servidor só aceita este computador: a lista de dispositivos não se aplica */}
+        {(cloud || !window.amaDesktop) && <DevicesSection />}
         <SecuritySection />
       </div>
     </div>
@@ -575,6 +577,47 @@ function ImportSection({ host, multi }: { host: Host; multi: boolean }) {
       ) : (
         <p className="muted small">Desativada (ALLMYAGENTS_IMPORT=0).</p>
       )}
+    </section>
+  );
+}
+
+const UPDATE_TEXT: Record<string, string> = {
+  idle: 'Você está na versão mais recente.',
+  checking: 'Procurando atualizações…',
+  downloading: 'Baixando a versão nova…',
+  waiting: 'Atualização pronta: será aplicada quando os agentes terminarem o que estão fazendo.',
+  restarting: 'Atualizando… a tela recarrega em instantes.',
+  'needs-app': 'Há uma versão nova do app completo: ele vai se reinstalar sozinho em breve.',
+  error: 'Não consegui verificar agora.',
+};
+
+function UpdatesSection() {
+  const { state } = useAppState();
+  const hostId = state.hosts.find((h) => h.local)?.id ?? 'local';
+  const st = state.appStatus[hostId];
+  const [busy, setBusy] = useState(false);
+  if (!st || !st.canUpdate) return null;
+  const check = async () => {
+    setBusy(true);
+    await hostApi(hostId, '/api/app/check', { body: {} }).catch(() => {});
+    setBusy(false);
+  };
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Atualizações</h3>
+        <button className="btn small" disabled={busy || ['checking', 'downloading', 'restarting'].includes(st.state)} onClick={check}>
+          {busy || st.state === 'checking' ? 'Procurando…' : 'Procurar atualizações'}
+        </button>
+      </div>
+      <p className="small">
+        Versão <strong>{st.version}</strong>
+        {st.latest && st.latest !== st.version ? ` · nova versão ${st.latest}` : ''}
+      </p>
+      <p className={`small ${st.state === 'error' ? 'bad-text' : 'muted'}`}>
+        {UPDATE_TEXT[st.state]} {st.state === 'error' && st.error}
+      </p>
+      <p className="muted tiny">O app procura sozinho a cada 10 minutos e se atualiza sem reinstalar.</p>
     </section>
   );
 }

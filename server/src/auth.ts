@@ -120,8 +120,9 @@ export class Auth {
   createSession(req: Request, res: Response, opts: { desktop?: boolean } = {}) {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
-    // o app desktop abre uma sessão nova a cada abertura: mantém só a mais recente
-    if (opts.desktop) this.data.sessions = this.data.sessions.filter((s) => !s.desktop);
+    // o app desktop abre uma sessão nova a cada abertura. Como o servidor dele só aceita conexões
+    // deste computador (127.0.0.1), as sessões anteriores são todas de aberturas antigas do app.
+    if (opts.desktop) this.data.sessions = this.data.sessions.filter((s) => !s.desktop && !config.loopbackOnly);
     this.data.sessions.push({
       desktop: opts.desktop,
       id: newId('dev_'),

@@ -5,6 +5,101 @@ import { FolderIcon, GearIcon, HideIcon, newThread, platformLabel, PlusIcon, Sta
 import { NewProjectDialog } from './NewProjectDialog.tsx';
 import type { Host, Project, Thread } from '../../../shared/types.ts';
 
+interface Found {
+  agent: 'claude' | 'codex';
+  sessionId: string;
+  title: string;
+  folder: string;
+  status: 'importada' | 'fora';
+  reason?: string;
+}
+
+/** Busca nas conversas da lista e, para o que não está nela, nos arquivos do computador. */
+function SearchResults({ query, onPick }: { query: string; onPick: () => void }) {
+  const { state } = useAppState();
+  const q = query.toLowerCase();
+  const inList = Object.values(state.threads)
+    .filter((t) => t.title.toLowerCase().includes(q) || state.projects[t.projectId]?.name.toLowerCase().includes(q))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 40);
+  const [outside, setOutside] = useState<(Found & { hostId: string })[]>([]);
+  const [bringing, setBringing] = useState('');
+
+  useEffect(() => {
+    let cancel = false;
+    const t = setTimeout(async () => {
+      const hosts = state.hosts.filter((h) => h.online);
+      const all = await Promise.all(
+        hosts.map((h) =>
+          hostApi<Found[]>(h.id, `/api/import/search?q=${encodeURIComponent(query)}`)
+            .then((r) => r.filter((f) => f.status === 'fora').map((f) => ({ ...f, hostId: h.id })))
+            .catch(() => []),
+        ),
+      );
+      if (!cancel) setOutside(all.flat());
+    }, 300);
+    return () => {
+      cancel = true;
+      clearTimeout(t);
+    };
+  }, [query, state.hosts]);
+
+  const bring = async (f: Found & { hostId: string }) => {
+    setBringing(f.sessionId);
+    try {
+      const r = await hostApi<{ threadId: string | null }>(f.hostId, '/api/import/force', { body: { agent: f.agent, sessionId: f.sessionId } });
+      if (r.threadId) {
+        onPick();
+        go(`/t/${r.threadId}`);
+      }
+    } catch (e) {
+      alert(errMsg(e));
+    } finally {
+      setBringing('');
+    }
+  };
+
+  return (
+    <nav className="project-list search-results">
+      {inList.length === 0 && outside.length === 0 && <p className="muted small pad">Nada encontrado para “{query}”.</p>}
+      {inList.length > 0 && (
+        <ul className="thread-list flat">
+          {inList.map((t) => (
+            <li key={t.id}>
+              <a href={`#/t/${t.id}`} onClick={onPick}>
+                <StatusDot status={t.status} />
+                <span className="thread-title">
+                  {t.title}
+                  <span className="muted tiny block">{state.projects[t.projectId]?.name}</span>
+                </span>
+                <span className="muted tiny">{timeAgo(t.updatedAt)}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {outside.length > 0 && (
+        <>
+          <div className="host-head">Fora da lista</div>
+          <ul className="thread-list flat">
+            {outside.map((f) => (
+              <li key={f.sessionId} className="outside">
+                <div className="outside-main">
+                  <span className="thread-title">{f.title}</span>
+                  <span className="muted tiny">{f.reason}</span>
+                </div>
+                <button className="btn small" disabled={bringing === f.sessionId} onClick={() => bring(f)}>
+                  {bringing === f.sessionId ? '…' : 'Trazer'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </nav>
+  );
+}
+
 /** Aviso discreto quando o app foi atualizado desde a última vez que esta tela foi aberta. */
 function UpdatedToast({ version }: { version?: string }) {
   const [shown, setShown] = useState<string | null>(null);
@@ -54,7 +149,10 @@ export function Sidebar({ route }: { route: Route }) {
   const activeThread = route.name === 'thread' ? state.threads[route.id] : undefined;
   const activeProjectId = route.name === 'project' ? route.id : activeThread?.projectId;
   const multi = state.hosts.length > 1;
-  const version = state.versions[state.hosts.find((h) => h.local)?.id ?? 'local'] ?? Object.values(state.versions)[0];
+  const localId = state.hosts.find((h) => h.local)?.id ?? 'local';
+  const version = state.versions[localId] ?? Object.values(state.versions)[0];
+  const appSt = state.appStatus[localId];
+  const [query, setQuery] = useState('');
   const noProjects = !Object.keys(state.projects).length;
 
   const hideProject = (p: Project) => {
@@ -136,6 +234,13 @@ export function Sidebar({ route }: { route: Route }) {
         <PlusIcon /> Novo projeto
       </button>
 
+      <div className="sidebar-search">
+        <input type="search" placeholder="Buscar conversas" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+
+      {query.trim().length >= 2 ? (
+        <SearchResults query={query.trim()} onPick={() => setQuery('')} />
+      ) : (
       <nav className="project-list">
         {noProjects && !multi && <p className="muted small pad">Nenhum projeto ainda.</p>}
         {groups.map((g) => (
@@ -152,11 +257,16 @@ export function Sidebar({ route }: { route: Route }) {
           </div>
         ))}
       </nav>
+      )}
 
       <div className="sidebar-foot">
         <a className={`foot-link ${route.name === 'settings' ? 'active' : ''}`} href="#/settings">
           <GearIcon /> Contas e configurações
-          {version && <span className="version">v{version}</span>}
+          {version && (
+            <span className={`version ${appSt && ['downloading', 'waiting', 'restarting'].includes(appSt.state) ? 'updating' : ''}`}>
+              {appSt && ['downloading', 'waiting', 'restarting'].includes(appSt.state) ? 'atualizando…' : `v${version}`}
+            </span>
+          )}
         </a>
       </div>
       <UpdatedToast version={version} />
