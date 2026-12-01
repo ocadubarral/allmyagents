@@ -19,7 +19,7 @@ Uma plataforma web para gerenciar todos os seus projetos com agentes de código 
  app no Windows ────────────────┘        sem abrir portas
 ```
 
-- **App desktop** (`desktop/`): instalador `.dmg` (Mac) e `.exe` (Windows). Roda o servidor por dentro, fica perto do relógio, inicia com o computador e entra sem senha local. Os instaladores são gerados pelo GitHub em **Actions → "Apps desktop" → Run workflow** e ficam na página **Releases** do repositório.
+- **App desktop** (`desktop/`): `.zip` (Mac) e instalador `.exe` (Windows). Roda o servidor por dentro, fica perto do relógio, inicia com o computador e entra sem senha local. Os instaladores são gerados pelo GitHub em **Actions → "Apps desktop" → Run workflow** e ficam na página **Releases** do repositório.
 - **Nuvem** (`relay/`): um Cloudflare Worker com Durable Object. Serve a interface, cuida do login e liga o navegador/celular aos seus computadores, mostrando os projetos de todos eles numa tela só.
 
 ### Atualizações automáticas
@@ -56,7 +56,7 @@ No fim aparece o endereço (ex.: `https://allmyagents.seu-usuario.workers.dev`).
 
 Os instaladores não são assinados por Apple/Microsoft (isso exige contas pagas), então o sistema avisa na primeira abertura:
 
-- **Mac:** abra o `.dmg`, arraste o AllMyAgents para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** → **Abrir**. Se o macOS disser que o app "está danificado", rode no Terminal `xattr -cr /Applications/AllMyAgents.app` e abra de novo. Use o `.dmg` **arm64** em Macs com chip Apple (M1–M4) e **x64** em Macs Intel.
+- **Mac:** dê dois cliques no `.zip` e arraste o AllMyAgents para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir** → **Abrir**. Se o macOS disser que o app "está danificado", rode no Terminal `xattr -cr /Applications/AllMyAgents.app` e abra de novo. Use o `.zip` **arm64** em Macs com chip Apple (M1–M4) e **x64** em Macs Intel.
 - **Windows:** se aparecer "O Windows protegeu o computador", clique em **Mais informações → Executar assim mesmo**.
 
 O app usa os mesmos dados de `~/.allmyagents`: se você usava o `iniciar.cmd`, feche-o e apague o atalho de inicialização (Win+R → `shell:startup`) antes de abrir o app.

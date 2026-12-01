@@ -1,6 +1,6 @@
 # Publica uma versão nova do AllMyAgents a cada mudança no código:
 # - pacote do app (servidor + interface) que os apps instalados baixam sozinhos (atualização sem reinstalar)
-# - instaladores completos (Mac .dmg/.zip, Windows .exe), usados por quem instala pela primeira vez
+# - instaladores completos (Mac .zip, Windows .exe), usados por quem instala pela primeira vez
 #   e pela atualização completa quando a "casca" do app muda
 # - (opcional) a nuvem na Cloudflare, se o segredo CLOUDFLARE_API_TOKEN estiver configurado
 name: Apps desktop
@@ -60,9 +60,6 @@ jobs:
         working-directory: desktop
         shell: bash
         run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
-      - name: Desligar indexação do Spotlight (evita erro do hdiutil ao criar o .dmg)
-        if: runner.os == 'macOS'
-        run: sudo mdutil -a -i off
       - name: Instaladores
         working-directory: desktop
         shell: bash
@@ -73,7 +70,6 @@ jobs:
         with:
           name: AllMyAgents-${{ runner.os }}
           path: |
-            desktop/release/*.dmg
             desktop/release/*.zip
             desktop/release/*.exe
           if-no-files-found: error
@@ -121,7 +117,7 @@ jobs:
           (cd desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null)
           node desktop/scripts/manifest.mjs dist "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}"
           gh release create "v${VERSION}" dist/* --target "$GITHUB_SHA" --latest --title "AllMyAgents ${VERSION}" \
-            --notes "Quem já tem o app instalado recebe esta versão automaticamente. Para instalar pela primeira vez: .dmg (Mac: arm64 = chip Apple, x64 = Intel) ou .exe (Windows)."
+            --notes "Quem já tem o app instalado recebe esta versão automaticamente. Para instalar pela primeira vez: Mac → arquivo -mac-arm64.zip (chip Apple) ou -mac-x64.zip (Intel); Windows → arquivo -win-x64.exe."
 
   relay:
     # atualiza a nuvem na Cloudflare automaticamente, se o token estiver configurado nos segredos do repositório
