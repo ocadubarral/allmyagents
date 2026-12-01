@@ -45,7 +45,13 @@ function writeFixtures() {
     ),
   );
   // sessões automáticas (SDK, rotina agendada do Cowork, codex exec): não podem virar conversas
-  for (const [id, entrypoint] of [['22222222-2222-4333-8444-555555555555', 'sdk-ts'], ['33333333-2222-4333-8444-555555555555', 'local-agent']]) {
+  for (const [id, entrypoint] of [
+    ['22222222-2222-4333-8444-555555555555', 'sdk-ts'],
+    // rotina agendada do Claude Desktop: agente local, sempre o mesmo texto
+    ['33333333-2222-4333-8444-555555555555', 'local-agent'],
+    ['33333334-2222-4333-8444-555555555555', 'local-agent'],
+    ['33333335-2222-4333-8444-555555555555', 'local-agent'],
+  ]) {
     fs.writeFileSync(
       path.join(claudeSessionDir, `${id}.jsonl`),
       jl({ cwd: termProject, sessionId: id, entrypoint, type: 'user', uuid: `x${id}`, timestamp: '2026-11-05T10:00:00Z', message: { role: 'user', content: 'Scheduled routine: Check in' } }),
@@ -311,6 +317,15 @@ test('importação automática de projetos e conversas criados fora da plataform
   data = (await call<Bootstrap>('/api/bootstrap')).data;
   assert.ok(!data.projects.some((p) => same(p.path, bot)), 'conversas repetidas de robô foram importadas');
   fs.rmSync(bot, { recursive: true, force: true });
+
+  // busca: diz por que uma conversa ficou de fora, e "trazer mesmo assim" traz
+  const found = (await call<any[]>('/api/import/search?q=scheduled')).data;
+  assert.ok(found.length >= 3 && found.every((f) => f.status === 'fora' && f.reason), JSON.stringify(found));
+  const one = found.find((f) => f.sessionId === '33333333-2222-4333-8444-555555555555');
+  const forced = (await call('/api/import/force', { body: { agent: 'claude', sessionId: one.sessionId } })).data;
+  assert.ok(forced.threadId, 'trazer mesmo assim não trouxe');
+  assert.equal((await call<any[]>('/api/import/search?q=scheduled')).data.find((f) => f.sessionId === one.sessionId).status, 'importada');
+  await call(`/api/threads/${forced.threadId}`, { method: 'DELETE' });
 
   // varrer de novo não duplica nada
   await call('/api/import/scan', { body: {} });

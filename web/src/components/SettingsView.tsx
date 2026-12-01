@@ -407,6 +407,79 @@ function AccountCard({ account, offline }: { account: Account; offline?: boolean
   );
 }
 
+interface Found {
+  agent: AgentKind;
+  sessionId: string;
+  title: string;
+  folder: string;
+  status: 'importada' | 'fora';
+  reason?: string;
+  threadId?: string;
+}
+
+/** "Cadê a minha conversa?": procura nos arquivos deste computador e explica. */
+function FindConversation({ hostId }: { hostId: string }) {
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<Found[] | null>(null);
+  const [busy, setBusy] = useState('');
+
+  const search = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (q.trim().length < 2) return;
+    setResults(await hostApi<Found[]>(hostId, `/api/import/search?q=${encodeURIComponent(q.trim())}`).catch(() => []));
+  };
+  const bring = async (f: Found) => {
+    setBusy(f.sessionId);
+    try {
+      const r = await hostApi<{ threadId: string | null }>(hostId, '/api/import/force', { body: { agent: f.agent, sessionId: f.sessionId } });
+      if (r.threadId) location.hash = `/t/${r.threadId}`;
+      else await search();
+    } catch (err) {
+      alert(errMsg(err));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <div className="find">
+      <form className="row" onSubmit={search}>
+        <input placeholder="Não achou uma conversa? Digite parte do nome ou da pasta" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn small" disabled={q.trim().length < 2}>
+          Procurar
+        </button>
+      </form>
+      {results && results.length === 0 && (
+        <p className="muted small">
+          Não encontrei “{q}” nas conversas guardadas neste computador. Se ela foi feita na nuvem (claude.ai/code), ela não fica aqui.
+        </p>
+      )}
+      {results && results.length > 0 && (
+        <ul className="find-list">
+          {results.map((f) => (
+            <li key={f.sessionId}>
+              <div className="find-main">
+                <strong>{f.title}</strong>
+                <span className="muted tiny mono">{f.folder}</span>
+                {f.status === 'fora' && <span className="small bad-text">Fora da lista: {f.reason}</span>}
+              </div>
+              {f.status === 'importada' ? (
+                <a className="btn small" href={`#/t/${f.threadId}`}>
+                  Abrir
+                </a>
+              ) : (
+                <button className="btn small primary" disabled={busy === f.sessionId} onClick={() => bring(f)}>
+                  {busy === f.sessionId ? 'Trazendo…' : 'Trazer mesmo assim'}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ImportSection({ host, multi }: { host: Host; multi: boolean }) {
   const [st, setSt] = useState<ImportStatus | null>(null);
   const [busy, setBusy] = useState('');
@@ -467,6 +540,7 @@ function ImportSection({ host, multi }: { host: Host; multi: boolean }) {
           ) : (
             <p className="small">Verificando…</p>
           )}
+          <FindConversation hostId={host.id} />
           <p className="muted tiny">
             Só aparecem conversas guardadas neste computador. Sessões do Claude Code na nuvem (claude.ai/code) ficam na sua conta da
             Anthropic e não podem ser importadas.

@@ -548,6 +548,14 @@ app.post(
     return importer.status();
   }),
 );
+app.get(
+  '/api/import/search',
+  h((req) => importer.search(String(req.query.q ?? ''))),
+);
+app.post(
+  '/api/import/force',
+  h(async (req) => ({ threadId: await importer.force(req.body?.agent === 'codex' ? 'codex' : 'claude', String(req.body?.sessionId ?? '')) })),
+);
 app.post(
   '/api/import/clear-ignored',
   h(async () => {

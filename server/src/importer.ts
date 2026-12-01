@@ -40,6 +40,8 @@ interface FileMeta {
   /** início da primeira mensagem (para reconhecer robôs que repetem o mesmo texto) */
   firstKey?: string;
   automated?: boolean;
+  title?: string;
+  origin?: string;
 }
 
 /** 3+ conversas na mesma pasta começando com o mesmo texto longo: é um robô/automação. */
@@ -51,6 +53,8 @@ const firstKeyOf = (text: string | undefined) => {
 
 interface ImportState {
   rules?: number;
+  /** sessões que a pessoa mandou trazer mesmo assim */
+  forced?: string[];
   files: Record<string, FileMeta>;
   ignoredPaths: string[];
   ignoredSessions: string[];
@@ -67,6 +71,8 @@ interface Parsed {
   lastTs: number;
   /** criada por um programa/rotina, não por uma pessoa */
   automated: boolean;
+  /** de onde veio (entrypoint do Claude / source do Codex) */
+  origin?: string;
 }
 
 const samePath = (a: string, b: string) =>
@@ -75,14 +81,14 @@ const samePath = (a: string, b: string) =>
 const sessionKey = (agent: AgentKind, id: string) => `${agent}:${id}`;
 
 /** muda quando as regras de importação mudam: força reler todos os arquivos uma vez */
-const RULES_VERSION = 4;
+const RULES_VERSION = 5;
 
 /**
  * De onde a sessão do Claude Code veio. Conversas de pessoas: terminal (cli), VS Code,
- * Claude Desktop… Automáticas: programas usando o SDK, Cowork/rotinas agendadas (local-agent)
- * e servidores MCP.
+ * Claude Desktop (inclusive o agente local/Cowork)… Automáticas: programas usando o SDK e
+ * servidores MCP. Rotinas agendadas repetem o mesmo texto e caem no filtro de repetição.
  */
-const AUTOMATED_CLAUDE = /^(sdk|local-agent|mcp)/;
+const AUTOMATED_CLAUDE = /^(sdk|mcp)/;
 
 /** Codifica a pasta como o Claude Code faz para guardar as sessões (ex.: /a/b → -a-b). */
 export const encodeClaudeProjectDir = (dir: string) => dir.replace(/[^a-zA-Z0-9]/g, '-');
@@ -133,6 +139,7 @@ export class Importer {
   private timer?: NodeJS.Timeout;
   private scanning: Promise<void> | null = null;
   private breakdown: ImportStatus['breakdown'];
+  private repeatedFn: (m: FileMeta) => boolean = () => false;
   readonly enabled = process.env.ALLMYAGENTS_IMPORT !== '0';
   readonly claudeHome = path.resolve(
     process.env.ALLMYAGENTS_CLAUDE_HOME ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'),
@@ -280,12 +287,15 @@ export class Importer {
     const repeated = (m: FileMeta) => !!m.firstKey && !!m.cwd && (counts.get(`${m.cwd}|${m.firstKey}`) ?? 0) >= REPEAT_MIN;
 
     // 3) decide
-    for (const { src, file, parsed } of changed) this.apply(src, file, parsed, repeated(this.state.files[file]));
+    const forced = new Set(this.state.forced ?? []);
+    const isForced = (m: FileMeta) => forced.has(sessionKey(m.agent, m.sessionId));
+    const excluded = (m: FileMeta) => !isForced(m) && (m.automated || repeated(m) || (!!m.cwd && isTempDir(m.cwd)));
+    for (const { src, file, parsed } of changed) this.apply(src, file, parsed, excluded(this.state.files[file]));
     for (const { src, file } of unchanged) {
       const m = this.state.files[file];
       if (!m.cwd || m.userMessages === 0) continue;
       const existing = this.threadFor(m.agent, m.sessionId);
-      if (m.automated || repeated(m) || isTempDir(m.cwd)) {
+      if (excluded(m)) {
         if (existing) this.removeImported(existing);
       } else if (!existing && this.wanted(m.agent, m.sessionId, m.cwd)) {
         // pode faltar a conversa (ex.: foi criada antes de uma conta existir)
@@ -302,13 +312,15 @@ export class Importer {
     const b = { imported: 0, automated: 0, repeated: 0, temp: 0, hidden: 0 };
     for (const m of Object.values(this.state.files)) {
       if (!m.cwd || m.userMessages === 0) continue;
-      if (m.automated) b.automated++;
+      if (this.threadFor(m.agent, m.sessionId)) b.imported++;
+      else if (m.automated) b.automated++;
       else if (repeated(m)) b.repeated++;
       else if (isTempDir(m.cwd)) b.temp++;
       else if (this.threadFor(m.agent, m.sessionId)) b.imported++;
       else b.hidden++;
     }
     this.breakdown = b;
+    this.repeatedFn = repeated;
     this.state.lastScanAt = Date.now();
     this.save();
   }
@@ -344,14 +356,16 @@ export class Importer {
       userMessages: parsed?.userMessages ?? 0,
       firstKey: firstKeyOf(parsed?.items.find((i) => i.kind === 'user')?.text),
       automated: parsed?.automated ?? false,
+      title: parsed?.title,
+      origin: parsed?.origin,
     };
     return parsed;
   }
 
-  private apply(src: Source, file: string, parsed: Parsed | null, repeated: boolean) {
+  private apply(src: Source, file: string, parsed: Parsed | null, excluded: boolean) {
     if (!parsed || !parsed.cwd || parsed.userMessages === 0) return;
     const existing = this.threadFor(src.agent, parsed.sessionId);
-    if (parsed.automated || repeated || isTempDir(parsed.cwd)) {
+    if (excluded) {
       if (existing) this.removeImported(existing);
       return;
     }
@@ -500,6 +514,51 @@ export class Importer {
     }
   }
 
+  /** Procura uma conversa (título, primeira mensagem ou pasta) e diz por que está ou não na lista. */
+  search(q: string) {
+    const needle = q.trim().toLowerCase();
+    if (needle.length < 2) return [];
+    const out: { agent: AgentKind; sessionId: string; title: string; folder: string; origin?: string; status: string; reason?: string; threadId?: string }[] = [];
+    for (const m of Object.values(this.state.files)) {
+      if (!m.cwd || m.userMessages === 0) continue;
+      const hay = `${m.title ?? ''} ${m.firstKey ?? ''} ${m.cwd}`.toLowerCase();
+      if (!hay.includes(needle)) continue;
+      const thread = this.threadFor(m.agent, m.sessionId);
+      let status = 'importada';
+      let reason: string | undefined;
+      if (!thread) {
+        status = 'fora';
+        reason = m.automated
+          ? `criada por um programa (${m.origin ?? 'automação'})`
+          : this.repeatedFn(m)
+            ? 'parece de robô: várias conversas nessa pasta começam com o mesmo texto'
+            : isTempDir(m.cwd)
+              ? 'está numa pasta temporária'
+              : this.state.ignoredSessions.includes(sessionKey(m.agent, m.sessionId)) || this.state.ignoredPaths.some((p) => samePath(p, projectRootFor(m.cwd!)))
+                ? 'você ocultou o projeto ou a conversa'
+                : 'ainda não verificada';
+      }
+      out.push({ agent: m.agent, sessionId: m.sessionId, title: m.title ?? m.firstKey ?? m.sessionId, folder: m.cwd, origin: m.origin, status, reason, threadId: thread?.id });
+      if (out.length >= 30) break;
+    }
+    return out;
+  }
+
+  /** Traz uma conversa que os filtros deixaram de fora. */
+  async force(agent: AgentKind, sessionId: string) {
+    const key = sessionKey(agent, sessionId);
+    this.state.forced = [...new Set([...(this.state.forced ?? []), key])];
+    this.state.ignoredSessions = this.state.ignoredSessions.filter((k) => k !== key);
+    for (const m of Object.values(this.state.files)) {
+      if (m.agent === agent && m.sessionId === sessionId && m.cwd) {
+        this.state.ignoredPaths = this.state.ignoredPaths.filter((p) => !samePath(p, projectRootFor(m.cwd!)));
+      }
+    }
+    this.save();
+    await this.scan();
+    return this.threadFor(agent, sessionId)?.id ?? null;
+  }
+
   status(): ImportStatus {
     const sessions = Object.values(this.state.files).filter((m) => m.userMessages > 0 && !m.automated);
     return {
@@ -578,12 +637,15 @@ export function parseClaude(file: string): Parsed {
   let title: string | null = null;
   let userMessages = 0;
   let entrypoint: string | null = null;
+  let customTitle: string | null = null;
+  let aiTitle: string | null = null;
   const sessionId = path.basename(file, '.jsonl');
 
   for (const l of lines) {
     if (!cwd && typeof l.cwd === 'string') cwd = l.cwd;
     if (!entrypoint && typeof l.entrypoint === 'string') entrypoint = l.entrypoint;
-    if (l.type === 'custom-title' && l.customTitle) title = l.customTitle;
+    if (l.type === 'custom-title' && l.customTitle) customTitle = l.customTitle;
+    else if (l.type === 'ai-title' && l.aiTitle) aiTitle = l.aiTitle;
     else if (l.type === 'summary' && l.summary && !title) title = l.summary;
     if (l.isSidechain) continue;
     const at = ts(l.timestamp, mtime);
@@ -625,7 +687,10 @@ export function parseClaude(file: string): Parsed {
       });
     }
   }
-  return finish(sessionId, cwd, title, items, userMessages, mtime, !!entrypoint && AUTOMATED_CLAUDE.test(entrypoint));
+  return {
+    ...finish(sessionId, cwd, customTitle ?? aiTitle ?? title, items, userMessages, mtime, !!entrypoint && AUTOMATED_CLAUDE.test(entrypoint)),
+    origin: entrypoint ?? undefined,
+  };
 }
 
 export function parseCodex(file: string): Parsed {
@@ -637,6 +702,7 @@ export function parseCodex(file: string): Parsed {
   let sessionId = path.basename(file, '.jsonl').slice(-36);
   let userMessages = 0;
   let automated = false;
+  let origin: string | undefined;
 
   lines.forEach((l, n) => {
     const p = l.payload ?? {};
@@ -646,6 +712,7 @@ export function parseCodex(file: string): Parsed {
       if (p.cwd && !cwd) cwd = p.cwd;
       // `codex exec` (programas e automações); conversas de pessoas vêm da CLI/IDE
       automated = p.source === 'exec' || p.originator === 'codex_exec';
+      origin = p.source ?? p.originator;
       return;
     }
     if (l.type === 'turn_context' && p.cwd && !cwd) cwd = p.cwd;
@@ -682,7 +749,7 @@ export function parseCodex(file: string): Parsed {
       if (item?.tool) item.tool = { ...item.tool, output: truncate(out, 4000) };
     }
   });
-  return finish(sessionId, cwd, null, items, userMessages, mtime, automated);
+  return { ...finish(sessionId, cwd, null, items, userMessages, mtime, automated), origin };
 }
 
 function withHeader(threadId: string, agent: AgentKind, parsed: Parsed): ChatItem[] {

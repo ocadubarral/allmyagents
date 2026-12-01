@@ -23,10 +23,10 @@ test('pastas temporárias não viram projetos', () => {
 
 test('origem da sessão do Claude: pessoa x automática', () => {
   const msg = (entrypoint?: string) => [{ type: 'user', cwd: '/x', entrypoint, uuid: 'u', message: { role: 'user', content: 'oi' } }];
-  for (const e of ['cli', 'claude-vscode', 'claude-desktop', undefined]) {
+  for (const e of ['cli', 'claude-vscode', 'claude-desktop', 'local-agent', undefined]) {
     assert.equal(parseClaude(write(`${e}.jsonl`, msg(e))).automated, false, String(e));
   }
-  for (const e of ['sdk-ts', 'sdk-py', 'sdk-cli', 'local-agent', 'mcp']) {
+  for (const e of ['sdk-ts', 'sdk-py', 'sdk-cli', 'mcp']) {
     assert.equal(parseClaude(write(`${e}.jsonl`, msg(e))).automated, true, e);
   }
 });
@@ -36,4 +36,11 @@ test('origem da sessão do Codex: CLI/IDE x exec', () => {
   assert.equal(parseCodex(write('rollout-cli.jsonl', meta('cli'))).automated, false);
   assert.equal(parseCodex(write('rollout-vscode.jsonl', meta('vscode'))).automated, false);
   assert.equal(parseCodex(write('rollout-exec.jsonl', meta('exec'))).automated, true);
+});
+
+test('título: o definido pela pessoa vence o gerado pelo Claude, que vence a primeira mensagem', () => {
+  const base = { type: 'user', cwd: '/x', uuid: 'u', message: { role: 'user', content: 'quero um app de mensagens' } };
+  assert.equal(parseClaude(write('t1.jsonl', [base])).title, 'quero um app de mensagens');
+  assert.equal(parseClaude(write('t2.jsonl', [base, { type: 'ai-title', aiTitle: 'App WhatsApp' }])).title, 'App WhatsApp');
+  assert.equal(parseClaude(write('t3.jsonl', [base, { type: 'ai-title', aiTitle: 'App WhatsApp' }, { type: 'custom-title', customTitle: 'Meu zap' }])).title, 'Meu zap');
 });
